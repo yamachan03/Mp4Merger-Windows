@@ -438,6 +438,16 @@ namespace Mp4Merger.Core
             }
 
             bool isAi = resolution.StartsWith("AI_", StringComparison.Ordinal);
+
+            // Processing files one by one always re-encodes -- there is no copy
+            // path here the way there is for a merge -- so say so. Without this
+            // line the screen went straight to "processing file 1 of 3" and never
+            // told the user the run would be slow and lossy.
+            bool anyFilter = fixJitter || normalize || stabilize || hevc
+                             || !resolution.Equals("Original", StringComparison.Ordinal);
+            reportProgress(0, Localizer.Get(
+                anyFilter ? "ModeFilterReencode" : "ModeReencode", Language));
+
             bool duplicateOutputs = outputFiles.Distinct(StringComparer.OrdinalIgnoreCase).Count() < outputFiles.Length;
             int concurrency = duplicateOutputs
                 ? 1
@@ -675,15 +685,17 @@ namespace Mp4Merger.Core
             bool filtersActive = normalize || fixJitter || targetHeight != null || hevc;
             bool fastMergePossible = !filtersActive;
 
-            // This line says how the *merge* will be done, and stabilization has
-            // already finished by now, so it must not count. Including it said
-            // "filter / re-encode" and then the copy merge said "fast merge" over
-            // the top of it, leaving the user unable to tell which had happened.
-            // Stabilization is still announced: its own two passes report
-            // StabilizePass1 and StabilizePass2 while they run, and the warning
-            // before the run starts counts it through GetReencodeReasons.
+            // This line is read as "will this be fast and lossless, or slow and
+            // lossy?", so it answers for the whole run. Stabilization re-encodes
+            // every clip before the merge even starts, so a run with it on is not
+            // "no re-encoding" however the join itself is done.
+            //
+            // It used to leave stabilization out, because the copy merge then
+            // wrote "Mode: fast merge" over the top of it and the two disagreed.
+            // That message now names the step it is on instead of a mode, so the
+            // only line claiming to be a mode is this one.
             report(0, Localizer.Get(
-                filtersActive ? "ModeFilterReencode" : "ModeFastMerge", Language));
+                filtersActive || stabilize ? "ModeFilterReencode" : "ModeFastMerge", Language));
 
             // --- TIER 1 & 2: copy merge, after conforming what has to be conformed ---
             if (fastMergePossible)
@@ -866,7 +878,7 @@ namespace Mp4Merger.Core
 
                 Debug.WriteLine("Attempting Tier 1 (Direct Copy)...");
                 await RunFFmpegWithProgressAsync(args, totalDuration, 0, startTime,
-                    pct => reportProgress(pct, Localizer.Get("ModeFastMerge", Language)), token).ConfigureAwait(false);
+                    pct => reportProgress(pct, Localizer.Get("MergingDirectCopy", Language)), token).ConfigureAwait(false);
 
                 await VerifyMergedAsync(outputFile, totalDuration, context, reportProgress, token).ConfigureAwait(false);
                 return;
