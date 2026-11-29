@@ -228,7 +228,9 @@ namespace Mp4Merger.Core
         }
 
         /// ffprobe each file, tolerating ones it cannot read: callers that only
-        /// want encoding hints fall back to defaults for those.
+        /// want encoding hints fall back to defaults for those. A timeout is NOT
+        /// swallowed -- if ffprobe hangs on a file (e.g. wedged network share),
+        /// continuing silently would stall every file in turn and hide the cause.
         private async Task<List<MediaProbe?>> ProbeEachAsync(IReadOnlyList<string> files, CancellationToken token)
         {
             var probes = new List<MediaProbe?>();
@@ -240,6 +242,7 @@ namespace Mp4Merger.Core
                     probes.Add(one[0]);
                 }
                 catch (OperationCanceledException) { throw; }
+                catch (ToolTimedOutException) { throw; }
                 catch { probes.Add(null); }
             }
             return probes;
@@ -1410,27 +1413,35 @@ namespace Mp4Merger.Core
             // names where it stopped.
             using var guard = new StallGuard(token);
 
-            void OnLine(string line)
+            void HandlePosition(double? position)
             {
-                guard.Advance(FfmpegProgress.PositionSeconds(line));
+                if (position is not { } seconds) return;
+                guard.Advance(seconds);
 
-                if (FfmpegProgress.Percent(line, totalDuration, offsetDuration) is { } percent)
+                if (FfmpegProgress.PercentForPosition(seconds, totalDuration, offsetDuration) is { } percent)
                 {
                     reportProgress(percent);
                 }
             }
 
+            // Route periodic progress to stdout so stderr holds only diagnostics
+            // and never crowds out the real failure on a multi-hour encode.
+            var runArgs = FfmpegProgress.WithProgressPipe(arguments);
+
             ProcessResult result;
             try
             {
                 result = await ProcessRunner.CaptureAsync(
-                    ffmpegPath, arguments, guard.Token, onStdErrLine: OnLine,
-                    workingDirectory: workingDirectory).ConfigureAwait(false);
+                    ffmpegPath, runArgs, guard.Token,
+                    onStdErrLine: line => HandlePosition(FfmpegProgress.PositionSeconds(line)),
+                    onStdOutLine: line => HandlePosition(FfmpegProgress.PipePositionSeconds(line)),
+                    workingDirectory: workingDirectory,
+                    stdOutLimit: 0).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (guard.Stalled)
             {
                 throw new FfmpegStalledException(
-                    StalledMessage(guard.Position), DescribeCommand(ffmpegPath, arguments));
+                    StalledMessage(guard.Position), DescribeCommand(ffmpegPath, runArgs));
             }
 
             if (result.ExitCode != 0)
@@ -1439,7 +1450,7 @@ namespace Mp4Merger.Core
                     Localizer.Get("FfmpegCouldNotProcess", Language),
                     // The log view shows only the last 4000 characters, so the
                     // command goes last to stay visible on a long failure.
-                    result.StdErr + "\n\n" + DescribeCommand(ffmpegPath, arguments),
+                    result.StdErr + "\n\n" + DescribeCommand(ffmpegPath, runArgs),
                     result.StdErr);
             }
         }

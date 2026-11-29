@@ -183,7 +183,9 @@ namespace Mp4Merger.Core
 
             reportProgress(50, Localizer.Get("DlAiStart", lang));
             string zipPath = Path.Combine(Path.GetTempPath(), "realesrgan_download.zip");
-            await DownloadFileAsync(dlClient, RealEsrganUrl, zipPath, (p) => reportProgress(50 + (p * 0.5), $"Downloading AI Upscaler: {p:F1}%"));
+            await DownloadFileAsync(dlClient, RealEsrganUrl, zipPath, (p) => reportProgress(
+                50 + (p * 0.5),
+                Localizer.GetDynamic("DlAiPercent", lang, p.ToString("F1", CultureInfo.InvariantCulture))));
 
             reportProgress(95, Localizer.Get("DlAiVerify", lang));
             await VerifySha256Async(zipPath, RealEsrganZipSha256, lang);
@@ -191,7 +193,7 @@ namespace Mp4Merger.Core
             reportProgress(100, Localizer.Get("DlAiExtract", lang));
             try
             {
-                ExtractRealEsrgan(zipPath, AppPaths.EnsureDataDir());
+                ExtractRealEsrgan(zipPath, AppPaths.EnsureDataDir(), lang);
             }
             finally
             {
@@ -364,28 +366,157 @@ namespace Mp4Merger.Core
             try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
-        private static void ExtractRealEsrgan(string zipPath, string targetDir)
+        private static void TryDeleteDirectory(string path)
+        {
+            try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
+        }
+
+        private const string RealEsrganStagePrefix = ".realesrgan_stage_";
+        private const string RealEsrganOldPrefix = ".realesrgan_old_";
+
+        /// Unpacks the Real-ESRGAN archive into a staging folder beside the live
+        /// install, validates the expected executable and `models\` folder, and
+        /// swaps the top-level items into place together.
+        ///
+        /// Overwriting `models\` and `realesrgan-ncnn-vulkan.exe` in place could
+        /// fail partway (e.g. while an upscale is running or disk fills up) and
+        /// leave a broken half-updated tree. Staging first ensures either the
+        /// whole update lands or the previous install is rolled back intact.
+        public static void ExtractRealEsrgan(string zipPath, string targetDir, string lang = "ja")
         {
             string root = Path.GetFullPath(targetDir);
-            if (!root.EndsWith(Path.DirectorySeparatorChar)) root += Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(root);
 
-            using ZipArchive archive = ZipFile.OpenRead(zipPath);
-            foreach (var entry in archive.Entries)
+            // Clean up leftovers from earlier updates (e.g. a previously running exe).
+            CleanupOldRealEsrganDirs(root);
+
+            string stageDir = Path.Combine(root, RealEsrganStagePrefix + Guid.NewGuid().ToString("N"));
+            string stageRoot = stageDir.EndsWith(Path.DirectorySeparatorChar)
+                ? stageDir
+                : stageDir + Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(stageDir);
+
+            try
             {
-                if (string.IsNullOrEmpty(entry.Name)) continue; // skip directories
-
-                // Zip Slip guard: reject entries that resolve outside the target directory
-                string destPath = Path.GetFullPath(Path.Combine(root, entry.FullName));
-                if (!destPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
-
-                string? dir = Path.GetDirectoryName(destPath);
-                if (dir != null && !Directory.Exists(dir))
+                using (ZipArchive archive = ZipFile.OpenRead(zipPath))
                 {
-                    Directory.CreateDirectory(dir);
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue; // skip directories
+
+                        // Zip Slip guard: reject entries that resolve outside the staging directory
+                        string destPath = Path.GetFullPath(Path.Combine(stageRoot, entry.FullName));
+                        if (!destPath.StartsWith(stageRoot, StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string? dir = Path.GetDirectoryName(destPath);
+                        if (dir != null && !Directory.Exists(dir))
+                        {
+                            Directory.CreateDirectory(dir);
+                        }
+
+                        entry.ExtractToFile(destPath, true);
+                    }
                 }
 
-                entry.ExtractToFile(destPath, true);
+                var missing = new List<string>();
+                if (!File.Exists(Path.Combine(stageDir, "realesrgan-ncnn-vulkan.exe")))
+                    missing.Add("realesrgan-ncnn-vulkan.exe");
+
+                string stagedModels = Path.Combine(stageDir, "models");
+                if (!Directory.Exists(stagedModels) || !Directory.EnumerateFiles(stagedModels).Any())
+                    missing.Add("models/");
+
+                if (missing.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        Localizer.GetDynamic("DlIncomplete", lang, string.Join(" / ", missing)));
+                }
+
+                SwapTreeIntoPlace(stageDir, root);
             }
+            finally
+            {
+                TryDeleteDirectory(stageDir);
+            }
+        }
+
+        /// Swaps every top-level file and directory from `stageDir` into `targetDir`
+        /// as one unit, moving replaced items into a backup folder and rolling back
+        /// everything if any move fails.
+        private static void SwapTreeIntoPlace(string stageDir, string targetDir)
+        {
+            string backupDir = Path.Combine(targetDir, RealEsrganOldPrefix + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backupDir);
+
+            var movedAside = new List<(string Live, string Aside, bool IsDir)>();
+            var swappedIn = new List<(string Live, string Staged, bool IsDir)>();
+
+            try
+            {
+                foreach (string stagedEntry in Directory.EnumerateFileSystemEntries(stageDir))
+                {
+                    string name = Path.GetFileName(stagedEntry);
+                    string live = Path.Combine(targetDir, name);
+                    bool stagedIsDir = Directory.Exists(stagedEntry);
+
+                    if (File.Exists(live))
+                    {
+                        string aside = Path.Combine(backupDir, name);
+                        File.Move(live, aside);
+                        movedAside.Add((live, aside, IsDir: false));
+                    }
+                    else if (Directory.Exists(live))
+                    {
+                        string aside = Path.Combine(backupDir, name);
+                        Directory.Move(live, aside);
+                        movedAside.Add((live, aside, IsDir: true));
+                    }
+
+                    if (stagedIsDir) Directory.Move(stagedEntry, live);
+                    else File.Move(stagedEntry, live);
+                    swappedIn.Add((live, stagedEntry, stagedIsDir));
+                }
+            }
+            catch
+            {
+                for (int i = swappedIn.Count - 1; i >= 0; i--)
+                {
+                    var item = swappedIn[i];
+                    try
+                    {
+                        if (item.IsDir) Directory.Move(item.Live, item.Staged);
+                        else File.Move(item.Live, item.Staged);
+                    }
+                    catch { }
+                }
+
+                for (int i = movedAside.Count - 1; i >= 0; i--)
+                {
+                    var moved = movedAside[i];
+                    try
+                    {
+                        if (moved.IsDir) Directory.Move(moved.Aside, moved.Live);
+                        else File.Move(moved.Aside, moved.Live);
+                    }
+                    catch { }
+                }
+
+                TryDeleteDirectory(backupDir);
+                throw;
+            }
+
+            // Best effort: an exe still running cannot be deleted until a later update.
+            TryDeleteDirectory(backupDir);
+        }
+
+        private static void CleanupOldRealEsrganDirs(string root)
+        {
+            try
+            {
+                foreach (string dir in Directory.GetDirectories(root, RealEsrganOldPrefix + "*"))
+                    TryDeleteDirectory(dir);
+            }
+            catch { }
         }
     }
 }

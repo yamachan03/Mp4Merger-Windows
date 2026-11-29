@@ -90,9 +90,9 @@ namespace Mp4Merger.Core
                 await RunGuardedAsync(_ffmpegPath, new[]
                 {
                     "-i", inputVideo, "-y", Path.Combine(framesDir, "%08d.png")
-                }, token, onStdErrLine: line =>
+                }, token, onPosition: position =>
                 {
-                    if (FfmpegProgress.Percent(line, info.Duration, 0) is { } percent)
+                    if (FfmpegProgress.PercentForPosition(position, info.Duration, 0) is { } percent)
                     {
                         reportProgress(5 + percent * 0.05, Localizer.Get("AiExtractFrames", _lang));
                     }
@@ -155,9 +155,9 @@ namespace Mp4Merger.Core
                 if (hasAudio) args.AddRange(new[] { "-c:a", "copy" });
                 args.AddRange(new[] { "-r", frameRate, "-y", tempOut });
 
-                await RunGuardedAsync(_ffmpegPath, args, token, onStdErrLine: line =>
+                await RunGuardedAsync(_ffmpegPath, args, token, onPosition: position =>
                 {
-                    if (FfmpegProgress.Percent(line, info.Duration, 0) is { } percent)
+                    if (FfmpegProgress.PercentForPosition(position, info.Duration, 0) is { } percent)
                     {
                         reportProgress(90 + percent * 0.10, Localizer.Get("AiMergeFrames", _lang));
                     }
@@ -255,22 +255,31 @@ namespace Mp4Merger.Core
         /// Runs a long ffmpeg, cutting it off if it stops getting anywhere.
         /// Both of the ffmpeg runs here take as long as the upscale itself on a
         /// long video, so neither can be left unwatched.
+        /// Passes `-nostats -progress pipe:1` so periodic status lines go to stdout
+        /// instead of filling stderr and crowding out real errors.
         private async Task RunGuardedAsync(
             string executable, IEnumerable<string> arguments, CancellationToken token,
-            Action<string>? onStdErrLine = null, string? workingDirectory = null)
+            Action<double>? onPosition = null, string? workingDirectory = null)
         {
             using var guard = new StallGuard(token);
+
+            void HandlePosition(double? position)
+            {
+                if (position is not { } seconds) return;
+                guard.Advance(seconds);
+                onPosition?.Invoke(seconds);
+            }
+
+            var runArgs = FfmpegProgress.WithProgressPipe(arguments);
 
             ProcessResult result;
             try
             {
-                result = await ProcessRunner.CaptureAsync(executable, arguments, guard.Token,
-                    onStdErrLine: line =>
-                    {
-                        guard.Advance(FfmpegProgress.PositionSeconds(line));
-                        onStdErrLine?.Invoke(line);
-                    },
-                    workingDirectory: workingDirectory).ConfigureAwait(false);
+                result = await ProcessRunner.CaptureAsync(executable, runArgs, guard.Token,
+                    onStdErrLine: line => HandlePosition(FfmpegProgress.PositionSeconds(line)),
+                    onStdOutLine: line => HandlePosition(FfmpegProgress.PipePositionSeconds(line)),
+                    workingDirectory: workingDirectory,
+                    stdOutLimit: 0).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (guard.Stalled)
             {

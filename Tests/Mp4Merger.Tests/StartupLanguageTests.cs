@@ -38,4 +38,17 @@ public class StartupLanguageTests
             Assert.NotEqual("MergeFiles", Localizer.Get("MergeFiles", lang));
         }
     }
+
+    [Theory]
+    [InlineData("ja", "ja", "ja")]
+    [InlineData("ja", "en", "ja")]
+    [InlineData("en", "ja", "ja")]
+    [InlineData("de", "JA", "ja")]
+    [InlineData("en", "en", "en")]
+    [InlineData("de", "de", "en")]
+    [InlineData(null, "ja", "ja")]
+    [InlineData(null, null, "en")]
+    public void PicksJapaneseIfEitherDisplayOrFormatIsJapanese(
+        string? uiCulture, string? formatCulture, string expected)
+        => Assert.Equal(expected, Localizer.LanguageForEnvironment(uiCulture, formatCulture));
 }

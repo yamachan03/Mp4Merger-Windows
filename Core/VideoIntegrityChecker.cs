@@ -291,12 +291,8 @@ namespace Mp4Merger.Core
 
             void HandleStdOut(string line)
             {
-                // `out_time_ms` is microseconds despite the name.
-                if (!line.StartsWith("out_time_ms=", StringComparison.Ordinal)) return;
-                if (double.TryParse(line.AsSpan("out_time_ms=".Length), NumberStyles.Float,
-                                    CultureInfo.InvariantCulture, out double micros))
+                if (FfmpegProgress.PipePositionSeconds(line) is { } seconds)
                 {
-                    double seconds = Math.Max(micros / 1_000_000.0, 0);
                     guard.Advance(seconds);
                     onProgress(seconds);
                 }
@@ -311,7 +307,8 @@ namespace Mp4Merger.Core
                     guard.Token,
                     onStdErrLine: null,
                     onStdOutLine: HandleStdOut,
-                    stdErrLimit: 64_000).ConfigureAwait(false);
+                    stdErrLimit: 64_000,
+                    stdOutLimit: 0).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (guard.Stalled)
             {

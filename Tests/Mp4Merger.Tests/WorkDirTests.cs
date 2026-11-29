@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Mp4Merger.Core;
 
 namespace Mp4Merger.Tests;
@@ -6,10 +7,9 @@ namespace Mp4Merger.Tests;
 /// Which leftover folders in %TEMP% get cleared away.
 ///
 /// Work folders carry the owning process ID so two running copies of the app
-/// never clear each other's folder mid-merge. Folders from before that rule
-/// (and from before the AI upscaler moved under the same name) carry no owner,
-/// so age is the only safe signal -- an older copy of the app could still be
-/// filling one.
+/// never clear each other's folder mid-merge. The AI upscaler's older folders
+/// carry no owner, so there is nothing to tell a dead leftover from one being
+/// filled right now -- those are only ever removed when empty.
 public class WorkDirTests
 {
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
@@ -19,10 +19,12 @@ public class WorkDirTests
     private const int DeadPid = 777;
     private const int LivePid = 888;
 
+    private const string Legacy = "Mp4Merger_Upscale_0131fa7a-f0ff-49fa-999b-bee8e18de50b";
+
     private static bool IsAlive(int pid) => pid == LivePid || pid == OwnPid;
 
-    private static bool Stale(string name, TimeSpan age, bool includingOwn = false)
-        => WorkDir.IsStale(name, OwnPid, includingOwn, age, IsAlive);
+    private static bool Stale(string name, TimeSpan age, bool includingOwn = false, bool empty = true)
+        => WorkDir.IsStale(name, OwnPid, includingOwn, age, IsAlive, () => empty);
 
     [Fact]
     public void OwnerIsReadBackFromTheName()
@@ -55,27 +57,86 @@ public class WorkDirTests
         Assert.False(WorkDir.IsOurs("NotMp4Merger-pid1"));
     }
 
-    // Folders the AI upscaler made under the old name. The cleanup scan only
-    // looked for "Mp4Merger-", so these stayed in %TEMP% for good: two from
-    // March and May 2026 were still sitting there on 2026-11-29.
     [Fact]
-    public void TheOldUpscalerNameIsRecognisedAsOurs()
-        => Assert.True(WorkDir.IsOurs("Mp4Merger_Upscale_0131fa7a-f0ff-49fa-999b-bee8e18de50b"));
-
-    [Fact]
-    public void AnOldUpscalerFolderGoesOnceItIsADayOld()
-        => Assert.True(Stale("Mp4Merger_Upscale_0131fa7a-f0ff-49fa-999b-bee8e18de50b", Ancient));
-
-    // It records no owner, so a copy of the app that is using it right now
-    // would look exactly the same. Age is the only thing keeping it safe.
-    [Fact]
-    public void AFreshOldNameFolderIsLeftAlone()
-        => Assert.False(Stale("Mp4Merger_Upscale_0131fa7a-f0ff-49fa-999b-bee8e18de50b", Fresh));
-
-    [Fact]
-    public void AFolderWithNoOwnerRecordedFollowsTheSameAgeRule()
+    public void AFolderWithNoOwnerRecordedFollowsTheAgeRule()
     {
         Assert.False(Stale("Mp4Merger-abc123", Fresh));
         Assert.True(Stale("Mp4Merger-abc123", Ancient));
+    }
+
+    // --- the old upscaler folders ------------------------------------------
+
+    [Fact]
+    public void TheOldUpscalerNameIsRecognisedAsOurs()
+    {
+        Assert.True(WorkDir.IsOurs(Legacy));
+        Assert.True(WorkDir.IsLegacy(Legacy));
+        Assert.False(WorkDir.IsLegacy(WorkDir.NameFor(1)));
+    }
+
+    [Fact]
+    public void AnEmptyOldFolderGoesOnceItIsADayOld()
+        => Assert.True(Stale(Legacy, Ancient, empty: true));
+
+    [Fact]
+    public void AFreshOldFolderIsLeftAlone()
+        => Assert.False(Stale(Legacy, Fresh, empty: true));
+
+    // The frames go into `frames\` *beneath* the folder and Windows leaves the
+    // parent's write time alone when a child grows, so a 30-hour upscale run by
+    // an older copy of the app reads as "a day old" while it is still going.
+    // Emptiness is what keeps those hours of PNGs from being deleted.
+    [Fact]
+    public void AnOldFolderWithSomethingInItIsNeverRemoved()
+    {
+        Assert.False(Stale(Legacy, Ancient, empty: false));
+        Assert.False(Stale(Legacy, Fresh, empty: false));
+    }
+
+    // --- the scan itself ---------------------------------------------------
+
+    // This is where the fault actually was: the scan asked only for
+    // `Mp4Merger-*`, so no rule above ever saw an old upscaler folder.
+    [Fact]
+    public void TheScanLooksForTheOldNamesToo()
+    {
+        Assert.Contains("Mp4Merger-*", WorkDir.ScanPatterns());
+        Assert.Contains("Mp4Merger_Upscale_*", WorkDir.ScanPatterns());
+    }
+
+    [Fact]
+    public void RemoveStaleClearsAnOldEmptyFolderAndSparesOneInUse()
+    {
+        string temp = Path.GetTempPath();
+        string marker = Guid.NewGuid().ToString("N");
+
+        string emptyOld = Path.Combine(temp, "Mp4Merger_Upscale_" + marker + "-empty");
+        string busyOld = Path.Combine(temp, "Mp4Merger_Upscale_" + marker + "-busy");
+        string ours = Path.Combine(temp, WorkDir.NameFor(Environment.ProcessId));
+
+        try
+        {
+            Directory.CreateDirectory(emptyOld);
+            Directory.SetLastWriteTime(emptyOld, DateTime.Now.AddDays(-365));
+
+            Directory.CreateDirectory(Path.Combine(busyOld, "frames"));
+            File.WriteAllText(Path.Combine(busyOld, "frames", "frame_000001.png"), "x");
+            Directory.SetLastWriteTime(busyOld, DateTime.Now.AddDays(-365));
+
+            Directory.CreateDirectory(ours);
+
+            WorkDir.RemoveStale(includingOwn: false);
+
+            Assert.False(Directory.Exists(emptyOld));   // old and empty -> goes
+            Assert.True(Directory.Exists(busyOld));     // holds frames -> stays
+            Assert.True(Directory.Exists(ours));        // this process is alive
+        }
+        finally
+        {
+            foreach (string path in new[] { emptyOld, busyOld, ours })
+            {
+                try { Directory.Delete(path, recursive: true); } catch { }
+            }
+        }
     }
 }

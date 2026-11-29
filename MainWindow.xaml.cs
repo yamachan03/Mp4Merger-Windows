@@ -35,6 +35,16 @@ namespace Mp4Merger
         public MainWindow()
         {
             InitializeComponent();
+
+            // Apply the stored language (or Windows' language on first launch)
+            // before the window is painted so an English user does not see a
+            // Japanese main window behind WelcomeWindow.
+            var initialConfig = AppConfig.Load();
+            string initialLang = string.IsNullOrEmpty(initialConfig.Language)
+                ? Localizer.StartingLanguage()
+                : initialConfig.Language;
+            ApplyLanguage(initialLang);
+
             FileListView.ItemsSource = VideoFiles;
             VideoFiles.CollectionChanged += VideoFiles_CollectionChanged;
             this.Loaded += MainWindow_Loaded;

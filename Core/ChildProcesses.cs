@@ -76,6 +76,93 @@ namespace Mp4Merger.Core
         public string StdErr { get; init; } = "";
     }
 
+    /// Collects stderr lines up to a character cap, keeping both the head
+    /// (ffmpeg banner and stream headers) and the tail (the actual failure)
+    /// when a long or badly damaged run exceeds the limit.
+    ///
+    /// Keeping only the head used to let periodic status lines or repeated
+    /// frame warnings fill the cap and silently discard the real error at the end.
+    public sealed class BoundedLogBuffer
+    {
+        private const string OmissionMarker = "... (middle omitted) ...";
+        private readonly int _limit;
+        private readonly int _headLimit;
+        private readonly int _tailLimit;
+        private readonly StringBuilder _head = new();
+        private readonly Queue<string> _tail = new();
+        private int _tailLength;
+        private bool _overflowed;
+
+        public BoundedLogBuffer(int limit)
+        {
+            _limit = Math.Max(limit, 0);
+            _headLimit = Math.Min(_limit / 4, 64_000);
+            _tailLimit = Math.Max(_limit - _headLimit, 0);
+        }
+
+        public void AppendLine(string line)
+        {
+            if (_limit <= 0) return;
+
+            int lineLen = line.Length + Environment.NewLine.Length;
+            if (!_overflowed)
+            {
+                if (_head.Length + lineLen <= _limit)
+                {
+                    _head.AppendLine(line);
+                    return;
+                }
+
+                // First overflow: keep the leading `_headLimit` chars in `_head`
+                // and seed `_tail` with whatever fell past it, plus this line.
+                _overflowed = true;
+                if (_head.Length > _headLimit)
+                {
+                    string spilled = _head.ToString(_headLimit, _head.Length - _headLimit);
+                    _head.Length = _headLimit;
+                    foreach (string part in spilled.Split('\n'))
+                    {
+                        string trimmed = part.TrimEnd('\r');
+                        if (trimmed.Length > 0) EnqueueTail(trimmed);
+                    }
+                }
+            }
+
+            EnqueueTail(line);
+        }
+
+        private void EnqueueTail(string line)
+        {
+            if (_tailLimit <= 0) return;
+
+            if (line.Length + Environment.NewLine.Length > _tailLimit)
+            {
+                line = line.Substring(line.Length - Math.Max(_tailLimit - Environment.NewLine.Length, 0));
+            }
+
+            _tail.Enqueue(line);
+            _tailLength += line.Length + Environment.NewLine.Length;
+
+            while (_tailLength > _tailLimit && _tail.Count > 1)
+            {
+                string dropped = _tail.Dequeue();
+                _tailLength -= dropped.Length + Environment.NewLine.Length;
+            }
+        }
+
+        public override string ToString()
+        {
+            if (!_overflowed) return _head.ToString();
+
+            var sb = new StringBuilder(_head.Length + _tailLength + OmissionMarker.Length + 8);
+            sb.Append(_head);
+            if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.AppendLine();
+            sb.AppendLine(OmissionMarker);
+            foreach (string line in _tail) sb.AppendLine(line);
+            return sb.ToString();
+        }
+    }
+
     public static class ProcessRunner
     {
         /// How long to wait for a killed process to actually go away.
@@ -93,7 +180,8 @@ namespace Mp4Merger.Core
             Action<string>? onStdOutLine = null,
             int stdErrLimit = 256_000,
             string? workingDirectory = null,
-            TimeSpan? timeout = null)
+            TimeSpan? timeout = null,
+            int stdOutLimit = int.MaxValue)
         {
             // A tool with nothing to report cannot be watched for progress, so
             // the short calls get a plain limit instead. Without one, a frozen
@@ -117,7 +205,7 @@ namespace Mp4Merger.Core
 
             bool exited = false;
             var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
+            var stderr = new BoundedLogBuffer(stdErrLimit);
             var outDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var errDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -134,14 +222,14 @@ namespace Mp4Merger.Core
             process.OutputDataReceived += (_, e) =>
             {
                 if (e.Data == null) { outDone.TrySetResult(true); return; }
-                stdout.AppendLine(e.Data);
+                if (stdOutLimit > 0 && stdout.Length < stdOutLimit) stdout.AppendLine(e.Data);
                 Deliver(onStdOutLine, e.Data);
             };
             process.ErrorDataReceived += (_, e) =>
             {
                 if (e.Data == null) { errDone.TrySetResult(true); return; }
-                // Damage repeats every frame; keep the log bounded.
-                if (stderr.Length < stdErrLimit) stderr.AppendLine(e.Data);
+                // Keep both the opening banner and the final error even on long damage logs.
+                stderr.AppendLine(e.Data);
                 Deliver(onStdErrLine, e.Data);
             };
 

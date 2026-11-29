@@ -98,4 +98,72 @@ public class FfmpegProgressTests
     {
         Assert.Null(FfmpegProgress.Percent("Press [q] to stop", 10, 0));
     }
+
+    [Theory]
+    [InlineData("out_time_ms=0", 0.0)]
+    [InlineData("out_time_ms=7460000", 7.46)]
+    [InlineData("out_time_ms=3723500000", 3723.5)]
+    [InlineData("out_time_ms=-500000", 0.0)]
+    public void ReadsProgressPipeMicroseconds(string line, double expected)
+    {
+        Assert.Equal(expected, FfmpegProgress.PipePositionSeconds(line)!.Value, 3);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("out_time_ms=N/A")]
+    [InlineData("out_time=00:00:07.460000")]
+    [InlineData("progress=continue")]
+    public void IgnoresNonPositionProgressPipeLines(string? line)
+    {
+        Assert.Null(FfmpegProgress.PipePositionSeconds(line));
+    }
+
+    [Fact]
+    public void ScalesProgressPipePositionIntoPercent()
+    {
+        Assert.Equal(75.0, FfmpegProgress.PipePercent("out_time_ms=5000000", 20, 10)!.Value, 3);
+    }
+
+    [Fact]
+    public void PrependsNostatsAndProgressPipeOnce()
+    {
+        var added = FfmpegProgress.WithProgressPipe(new[] { "-i", "a.mp4", "b.mp4" });
+        Assert.Equal(new[] { "-nostats", "-progress", "pipe:1", "-i", "a.mp4", "b.mp4" }, added);
+
+        var already = FfmpegProgress.WithProgressPipe(added);
+        Assert.Equal(added, already);
+    }
+
+    [Fact]
+    public void BoundedLogBufferKeepsEverythingWithinLimit()
+    {
+        var buf = new BoundedLogBuffer(200);
+        buf.AppendLine("ffmpeg version test");
+        buf.AppendLine("real error");
+
+        string text = buf.ToString();
+        Assert.Contains("ffmpeg version test", text);
+        Assert.Contains("real error", text);
+        Assert.DoesNotContain("middle omitted", text);
+    }
+
+    [Fact]
+    public void BoundedLogBufferKeepsBothHeadAndTailWhenOverflowed()
+    {
+        var buf = new BoundedLogBuffer(400);
+        buf.AppendLine("ffmpeg version N-999999");
+        for (int i = 0; i < 200; i++)
+        {
+            buf.AppendLine($"warning line {i:D4} padding text to fill the buffer");
+        }
+        buf.AppendLine("FATAL: disk full at the very end");
+
+        string text = buf.ToString();
+        Assert.Contains("ffmpeg version N-999999", text);
+        Assert.Contains("middle omitted", text);
+        Assert.Contains("FATAL: disk full at the very end", text);
+        Assert.True(text.Length <= 500, $"Expected bounded output, got {text.Length} chars");
+    }
 }

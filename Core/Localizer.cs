@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace Mp4Merger.Core
@@ -338,12 +338,25 @@ namespace Mp4Merger.Core
         };
 
         /// The first-run window opens before any language is stored, so it has to
-        /// follow Windows' own display language. Only Japanese and English exist,
+        /// follow Windows' language settings. Only Japanese and English exist,
         /// so anything else gets English -- an English speaker used to meet a
         /// window written entirely in Japanese.
         public static string LanguageForCulture(string? twoLetterIsoName)
             => string.Equals(twoLetterIsoName, "ja", StringComparison.OrdinalIgnoreCase)
                 ? "ja" : "en";
+
+        /// Picks the starting language from both Windows' display language and
+        /// regional format: Japanese if either is Japanese (e.g. a Japanese user
+        /// on an English-UI Windows), otherwise English.
+        public static string LanguageForEnvironment(string? uiTwoLetterIsoName, string? formatTwoLetterIsoName)
+            => string.Equals(uiTwoLetterIsoName, "ja", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(formatTwoLetterIsoName, "ja", StringComparison.OrdinalIgnoreCase)
+                ? "ja" : "en";
+
+        public static string StartingLanguage()
+            => LanguageForEnvironment(
+                System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
+                System.Globalization.CultureInfo.CurrentCulture.TwoLetterISOLanguageName);
 
         public static string Get(string key, string lang)
         {
