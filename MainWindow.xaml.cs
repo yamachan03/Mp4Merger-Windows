@@ -99,7 +99,7 @@ namespace Mp4Merger
                             ProgressBar.Value = pct;
                             StatusText.Text = msg;
                         });
-                    });
+                    }, Config.Language);
                 }
                 else
                 {
@@ -121,7 +121,7 @@ namespace Mp4Merger
                                     ProgressBar.Value = pct;
                                     StatusText.Text = msg;
                                 });
-                            });
+                            }, Config.Language);
                         }
                     }
                 }
@@ -145,7 +145,7 @@ namespace Mp4Merger
                                 ProgressBar.Value = pct;
                                 StatusText.Text = msg;
                             });
-                        });
+                        }, Config.Language);
                     }
                     else
                     {
@@ -172,7 +172,7 @@ namespace Mp4Merger
                                     ProgressBar.Value = pct;
                                     StatusText.Text = msg;
                                 });
-                            });
+                            }, Config.Language);
                         }
                     }
                 }

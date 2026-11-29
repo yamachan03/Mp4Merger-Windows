@@ -27,35 +27,30 @@ namespace Mp4Merger.Core
 
         private readonly string _ffmpegPath;
         private readonly string _realesrganPath;
-        private readonly Func<double?, string> _describeStall;
-        private readonly Func<TimeSpan, string> _describeUpscalerStall;
+        private readonly string _lang;
 
-        /// The two describers turn a cut-off run into the message the user sees,
-        /// so the wording lives with the rest of the app's wording rather than
-        /// here: `describeStall` for ffmpeg, which reports a position, and
-        /// `describeUpscalerStall` for Real-ESRGAN, which only produces frames
-        /// and so can report nothing but how long it was given.
-        public UpscaleService(
-            string ffmpegPath,
-            string realesrganPath,
-            Func<double?, string>? describeStall = null,
-            Func<TimeSpan, string>? describeUpscalerStall = null)
+        /// `lang` is the user's language. Everything this class reports reaches
+        /// the screen -- the step it is on, how many frames are done, why it gave
+        /// up -- so it reads the same dictionary the rest of the app does.
+        public UpscaleService(string ffmpegPath, string realesrganPath, string lang)
         {
             _ffmpegPath = ffmpegPath;
             _realesrganPath = realesrganPath;
-            _describeStall = describeStall ?? DescribeStallInEnglish;
-            _describeUpscalerStall = describeUpscalerStall ?? DescribeUpscalerStallInEnglish;
+            _lang = lang;
         }
 
-        private static string DescribeUpscalerStallInEnglish(TimeSpan allowance) =>
-            $"The AI upscaler stopped responding: no new frame was written for "
-            + $"{allowance.TotalMinutes:F0} minutes.";
+        private string StalledMessage(double? position)
+        {
+            string minutes = ((int)StallGuard.Limit.TotalMinutes)
+                .ToString(CultureInfo.InvariantCulture);
+            return position is { } seconds
+                ? Localizer.GetDynamic("FfmpegStalled", _lang, StallGuard.FormatPosition(seconds), minutes)
+                : Localizer.GetDynamic("FfmpegStalledAtStart", _lang, minutes);
+        }
 
-        private static string DescribeStallInEnglish(double? position) =>
-            position is { } seconds
-                ? "FFmpeg stopped responding " + TimeSpan.FromSeconds(seconds).ToString("c")
-                    + " into the video."
-                : "FFmpeg stopped responding after it started.";
+        private string UpscalerStalledMessage(TimeSpan allowance) =>
+            Localizer.GetDynamic("AiUpscalerStalled", _lang,
+                ((int)allowance.TotalMinutes).ToString(CultureInfo.InvariantCulture));
 
         public async Task UpscaleVideoAsync(
             string inputVideo,
@@ -84,14 +79,14 @@ namespace Mp4Merger.Core
                 // Copying the audio out still reads the whole input, so this is
                 // not a "short" call; it does report a position, so it is guarded
                 // like the other long ones.
-                reportProgress(0, "Extracting audio...");
+                reportProgress(0, Localizer.Get("AiExtractAudio", _lang));
                 bool hasAudio = await ExtractAudioAsync(inputVideo, audioFile, token).ConfigureAwait(false);
 
                 // 3. Frames. %08d keeps the ordering correct past 99,999 frames.
                 //    Decoding every frame of a long video takes as long as the
                 //    upscale itself, so the bar has to move while it runs:
                 //    ffmpeg's own status line already carries the position.
-                reportProgress(5, "Extracting frames...");
+                reportProgress(5, Localizer.Get("AiExtractFrames", _lang));
                 await RunGuardedAsync(_ffmpegPath, new[]
                 {
                     "-i", inputVideo, "-y", Path.Combine(framesDir, "%08d.png")
@@ -99,12 +94,12 @@ namespace Mp4Merger.Core
                 {
                     if (FfmpegProgress.Percent(line, info.Duration, 0) is { } percent)
                     {
-                        reportProgress(5 + percent * 0.05, "Extracting frames...");
+                        reportProgress(5 + percent * 0.05, Localizer.Get("AiExtractFrames", _lang));
                     }
                 }).ConfigureAwait(false);
 
                 int frameCount = Directory.GetFiles(framesDir, "*.png").Length;
-                if (frameCount == 0) throw new InvalidOperationException("No frames could be extracted from the video.");
+                if (frameCount == 0) throw new InvalidOperationException(Localizer.Get("AiNoFrames", _lang));
 
                 // 4. Upscale. Real-ESRGAN gives no progress of its own, so the
                 //    output folder is polled while it runs. That count is also
@@ -130,7 +125,7 @@ namespace Mp4Merger.Core
                     }
                     catch (OperationCanceledException) when (guard.Stalled)
                     {
-                        throw new InvalidOperationException(_describeUpscalerStall(guard.Allowance));
+                        throw new InvalidOperationException(UpscalerStalledMessage(guard.Allowance));
                     }
                     finally
                     {
@@ -140,7 +135,7 @@ namespace Mp4Merger.Core
                 }
 
                 // 5. Rebuild the video from the upscaled frames.
-                reportProgress(90, "Merging frames and audio...");
+                reportProgress(90, Localizer.Get("AiMergeFrames", _lang));
                 string tempOut = Path.Combine(workDirectory.FullName, $"upscaled_{Guid.NewGuid():N}.mp4");
 
                 var args = new List<string> { "-framerate", frameRate, "-i", Path.Combine(upscaledDir, "%08d.png") };
@@ -164,12 +159,12 @@ namespace Mp4Merger.Core
                 {
                     if (FfmpegProgress.Percent(line, info.Duration, 0) is { } percent)
                     {
-                        reportProgress(90 + percent * 0.10, "Merging frames and audio...");
+                        reportProgress(90 + percent * 0.10, Localizer.Get("AiMergeFrames", _lang));
                     }
                 }).ConfigureAwait(false);
 
                 File.Move(tempOut, outputVideo, overwrite: true);
-                reportProgress(100, "Upscaling complete.");
+                reportProgress(100, Localizer.Get("AiDone", _lang));
             }
             finally
             {
@@ -179,7 +174,7 @@ namespace Mp4Merger.Core
 
         /// Reports how many frames Real-ESRGAN has written so far, and tells the
         /// guard about it: a frame appearing is the only sign of life it gives.
-        private static async Task WatchProgressAsync(
+        private async Task WatchProgressAsync(
             string upscaledDir, int total, Action<double, string> reportProgress,
             StallGuard guard, CancellationToken token)
         {
@@ -193,7 +188,9 @@ namespace Mp4Merger.Core
                         : 0;
                     guard.Advance(finished);
                     double percent = 10 + (double)finished / total * 80; // 10% to 90%
-                    reportProgress(percent, $"Upscaling frames ({finished}/{total})...");
+                    reportProgress(percent, Localizer.GetDynamic("AiUpscaleFrames", _lang,
+                        finished.ToString(CultureInfo.InvariantCulture),
+                        total.ToString(CultureInfo.InvariantCulture)));
 
                     // Deliberately not returning once the count is reached.
                     // Directory.GetFiles counts a file still being written, so the
@@ -277,7 +274,7 @@ namespace Mp4Merger.Core
             }
             catch (OperationCanceledException) when (guard.Stalled)
             {
-                throw new InvalidOperationException(_describeStall(guard.Position));
+                throw new InvalidOperationException(StalledMessage(guard.Position));
             }
 
             if (result.ExitCode != 0)

@@ -505,8 +505,9 @@ namespace Mp4Merger.Core
                         }
 
                         await RunAiUpscaleAsync(upscaleInput, singleOutputFile, resolution, hevc,
-                            pct => reportProgress(upscaleBand.At(pct),
-                                Localizer.GetDynamic("ProcessingAiOfN", Language, (i + 1).ToString(), inputFiles.Count.ToString())),
+                            (pct, step) => reportProgress(upscaleBand.At(pct),
+                                Localizer.GetDynamic("ProcessingAiOfN", Language, (i + 1).ToString(), inputFiles.Count.ToString())
+                                + " " + step),
                             token).ConfigureAwait(false);
                     }
                     else
@@ -608,8 +609,9 @@ namespace Mp4Merger.Core
                     .ConfigureAwait(false);
 
                 await RunAiUpscaleAsync(tempMerge, outputFile, resolution, hevc,
-                    pct => reportProgress(aiUpscaleBand.At(pct),
-                        Localizer.GetDynamic("AiUpscalingPhase", Language, pct.ToString("F1", CultureInfo.InvariantCulture))),
+                    (pct, step) => reportProgress(aiUpscaleBand.At(pct),
+                        Localizer.GetDynamic("AiUpscalingPhase", Language,
+                            pct.ToString("F1", CultureInfo.InvariantCulture)) + " " + step),
                     token).ConfigureAwait(false);
                 return;
             }
@@ -1366,16 +1368,19 @@ namespace Mp4Merger.Core
 
         // MARK: - AI upscaling (Windows only; the Mac build has no Real-ESRGAN)
 
+        /// `reportProgress` is handed the percentage and the step the upscaler is
+        /// on ("extracting frames", "upscaling frames (120/450)"). A long upscale
+        /// otherwise sits on one unchanging label for hours, which is exactly what
+        /// makes people think it has frozen.
         private async Task RunAiUpscaleAsync(string input, string output, string resolution, bool hevc,
-            Action<double> reportProgress, CancellationToken token)
+            Action<double, string> reportProgress, CancellationToken token)
         {
             string modelName = resolution == "AI_Anime" ? "realesrgan-x4plus-anime" : "realesrgan-x4plus";
             bool keepResolution = resolution == "AI_1x";
             var service = new UpscaleService(
-                ResolveToolPath("ffmpeg"), ResolveToolPath("realesrgan-ncnn-vulkan"),
-                StalledMessage, UpscalerStalledMessage);
+                ResolveToolPath("ffmpeg"), ResolveToolPath("realesrgan-ncnn-vulkan"), Language);
             await service.UpscaleVideoAsync(input, output, modelName, keepResolution,
-                (pct, _) => reportProgress(pct), token, hevc: hevc).ConfigureAwait(false);
+                reportProgress, token, hevc: hevc).ConfigureAwait(false);
         }
 
         // MARK: - Running ffmpeg
@@ -1452,12 +1457,6 @@ namespace Mp4Merger.Core
             return Localizer.GetDynamic("CheckStalled", Language,
                 StallGuard.FormatPosition(position), minutes);
         }
-
-        /// Why the AI upscaler was cut off. It reports no position of its own,
-        /// so the allowance it was given is all there is to say.
-        internal string UpscalerStalledMessage(TimeSpan allowance) =>
-            Localizer.GetDynamic("AiUpscalerStalled", Language,
-                ((int)allowance.TotalMinutes).ToString(CultureInfo.InvariantCulture));
 
         /// The tool and its arguments, for the log. Which build of ffmpeg ran
         /// matters too: it comes from BtbN's "latest" tag, so the exact binary

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -115,7 +116,7 @@ namespace Mp4Merger.Core
             }
         }
 
-        private static async Task VerifySha256Async(string filePath, string? expectedSha256)
+        private static async Task VerifySha256Async(string filePath, string? expectedSha256, string lang)
         {
             if (string.IsNullOrEmpty(expectedSha256)) return; // no published digest to check against
 
@@ -127,13 +128,17 @@ namespace Mp4Merger.Core
             if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 try { File.Delete(filePath); } catch { }
+                // The two hashes go in the log, not the sentence: they are for
+                // whoever investigates, and mean nothing to the person reading it.
                 throw new InvalidOperationException(
-                    "Downloaded file failed the SHA-256 integrity check and was deleted. " +
-                    "Please try again later. (expected " + expectedSha256 + ", got " + actual + ")");
+                    Localizer.Get("DlHashMismatch", lang)
+                    + $" (expected {expectedSha256}, got {actual})");
             }
         }
 
-        public static async Task DownloadFfmpegAsync(Action<double, string> reportProgress)
+        /// `lang` is the user's language, because every message here reaches the
+        /// screen. A static class has nowhere to keep it, so callers pass it.
+        public static async Task DownloadFfmpegAsync(Action<double, string> reportProgress, string lang)
         {
             using HttpClient apiClient = CreateClient(TimeSpan.FromSeconds(30));
             using HttpClient dlClient = CreateClient(TimeSpan.FromMinutes(30));
@@ -141,17 +146,18 @@ namespace Mp4Merger.Core
             var (latestDate, expectedHash) = await GetReleaseInfoAsync(
                 apiClient, FfmpegApiUrl, Path.GetFileName(new Uri(FfmpegUrl).LocalPath));
 
-            reportProgress(0, "Downloading FFmpeg...");
+            reportProgress(0, Localizer.Get("DlFfmpegStart", lang));
             string zipPath = Path.Combine(Path.GetTempPath(), "ffmpeg_download.zip");
-            await DownloadFileAsync(dlClient, FfmpegUrl, zipPath, (p) => reportProgress(p * 0.5, $"Downloading FFmpeg: {p:F1}%"));
+            await DownloadFileAsync(dlClient, FfmpegUrl, zipPath, (p) => reportProgress(
+                p * 0.5, Localizer.GetDynamic("DlFfmpegPercent", lang, p.ToString("F1", CultureInfo.InvariantCulture))));
 
-            reportProgress(50, "Verifying FFmpeg...");
-            await VerifySha256Async(zipPath, expectedHash);
+            reportProgress(50, Localizer.Get("DlFfmpegVerify", lang));
+            await VerifySha256Async(zipPath, expectedHash, lang);
 
-            reportProgress(55, "Extracting FFmpeg...");
+            reportProgress(55, Localizer.Get("DlFfmpegExtract", lang));
             try
             {
-                ExtractFfmpeg(zipPath, AppPaths.EnsureDataDir());
+                ExtractFfmpeg(zipPath, AppPaths.EnsureDataDir(), lang);
             }
             finally
             {
@@ -168,21 +174,21 @@ namespace Mp4Merger.Core
             await RecordFfmpegVersionAsync().ConfigureAwait(false);
         }
 
-        public static async Task DownloadAiAsync(Action<double, string> reportProgress)
+        public static async Task DownloadAiAsync(Action<double, string> reportProgress, string lang)
         {
             using HttpClient apiClient = CreateClient(TimeSpan.FromSeconds(30));
             using HttpClient dlClient = CreateClient(TimeSpan.FromMinutes(30));
 
             var (latestDate, _) = await GetReleaseInfoAsync(apiClient, RealEsrganApiUrl, null);
 
-            reportProgress(50, "Downloading AI Upscaler...");
+            reportProgress(50, Localizer.Get("DlAiStart", lang));
             string zipPath = Path.Combine(Path.GetTempPath(), "realesrgan_download.zip");
             await DownloadFileAsync(dlClient, RealEsrganUrl, zipPath, (p) => reportProgress(50 + (p * 0.5), $"Downloading AI Upscaler: {p:F1}%"));
 
-            reportProgress(95, "Verifying AI Upscaler...");
-            await VerifySha256Async(zipPath, RealEsrganZipSha256);
+            reportProgress(95, Localizer.Get("DlAiVerify", lang));
+            await VerifySha256Async(zipPath, RealEsrganZipSha256, lang);
 
-            reportProgress(100, "Extracting AI Upscaler...");
+            reportProgress(100, Localizer.Get("DlAiExtract", lang));
             try
             {
                 ExtractRealEsrgan(zipPath, AppPaths.EnsureDataDir());
@@ -235,7 +241,7 @@ namespace Mp4Merger.Core
         /// silently ended up with two different builds while the date file still
         /// said the old one (2026-11-22, seen on this machine). Staging first means
         /// either both land or neither does.
-        private static void ExtractFfmpeg(string zipPath, string targetDir)
+        private static void ExtractFfmpeg(string zipPath, string targetDir, string lang)
         {
             string root = Path.GetFullPath(targetDir);
             if (!root.EndsWith(Path.DirectorySeparatorChar)) root += Path.DirectorySeparatorChar;
@@ -266,8 +272,7 @@ namespace Mp4Merger.Core
                 {
                     // Nothing is swapped in, so the working install is untouched.
                     throw new InvalidOperationException(
-                        "The FFmpeg download did not contain " + string.Join(" and ", missing) +
-                        ". Nothing was replaced.");
+                        Localizer.GetDynamic("DlIncomplete", lang, string.Join(" / ", missing)));
                 }
 
                 SwapIntoPlace(staged);
