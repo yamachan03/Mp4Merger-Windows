@@ -30,6 +30,12 @@ namespace Mp4Merger.Core
         /// Share of an AI merge that the plain merge before the upscale takes.
         public const double MergeShareOfAiMerge = 0.4;
 
+        /// Share of a copy merge that conforming the inputs takes, when any
+        /// input needs it. Conforming re-encodes whole clips, so it dwarfs the
+        /// join that follows: copying the conformed streams together is nearly
+        /// instant even for gigabytes.
+        public const double ConformShareOfCopyMerge = 0.7;
+
         /// The whole bar.
         public static ProgressBand Whole => new(0, 100);
 
@@ -53,6 +59,18 @@ namespace Mp4Merger.Core
         public static (ProgressBand Stabilize, ProgressBand Merge) ForMerge(bool stabilize) =>
             stabilize
                 ? (Whole.Slice(0, StabilizeShareOfMerge), Whole.Slice(StabilizeShareOfMerge, 1))
+                : (Whole.Slice(0, 0), Whole);
+
+        /// Conforming the inputs, then joining them. With nothing to conform the
+        /// join gets the whole band and the conform band is empty, so the caller
+        /// needs no second code path.
+        ///
+        /// Before this, every conformed file reported 0..100 of the *whole* bar,
+        /// so the bar ran to the end on file 1 and dropped back to 0 on file 2
+        /// (seen on 2026-11-29 merging two clips that needed re-encoding).
+        public static (ProgressBand Conform, ProgressBand Join) ForCopyMerge(int conformJobs) =>
+            conformJobs > 0
+                ? (Whole.Slice(0, ConformShareOfCopyMerge), Whole.Slice(ConformShareOfCopyMerge, 1))
                 : (Whole.Slice(0, 0), Whole);
 
         /// An AI merge: merge at the original size, then hand the one file to the

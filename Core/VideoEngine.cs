@@ -610,7 +610,8 @@ namespace Mp4Merger.Core
         private async Task MergeAsync(
             List<string> inputFiles, string outputFile, string resolution, string aiMode, bool fixJitter, bool stabilize,
             bool hevc, bool normalize, int stabilizeSmoothing, MergeContext context,
-            Action<double, string> reportProgress, CancellationToken token)
+            Action<double, string> reportProgress, CancellationToken token,
+            bool announceMode = true)
         {
             EnsureNotAnInput(outputFile, inputFiles);
 
@@ -621,11 +622,22 @@ namespace Mp4Merger.Core
                 string tempMerge = context.Temp($"mergetmp_before_ai_{Guid.NewGuid():N}.mp4");
                 var (plainMergeBand, aiUpscaleBand) = ProgressBand.ForAiMerge();
 
+                // The upscaler rebuilds every frame, so the job as a whole always
+                // re-encodes however the merge inside it is done. Say so here and
+                // keep the inner merge quiet: it used to announce its own mode and,
+                // being a plain copy merge, claimed "no re-encoding" for a run that
+                // re-encodes everything (2026-11-29).
+                if (announceMode)
+                {
+                    reportProgress(0, Localizer.Get("ModeFilterReencode", Language));
+                }
+
                 // Skip HEVC on the intermediate merge: Real-ESRGAN decodes it right
                 // back to PNG frames, and the final encode below applies HEVC if asked.
                 await MergeAsync(inputFiles, tempMerge, "Original", "None", fixJitter, stabilize, hevc: false, normalize,
                     stabilizeSmoothing, context,
-                    (pct, msg) => reportProgress(plainMergeBand.At(pct), msg + " (AI 1/2)"), token)
+                    (pct, msg) => reportProgress(plainMergeBand.At(pct), msg + " (AI 1/2)"), token,
+                    announceMode: false)
                     .ConfigureAwait(false);
 
                 await RunAiUpscaleAsync(tempMerge, outputFile, resolution, aiMode, hevc,
@@ -704,8 +716,11 @@ namespace Mp4Merger.Core
             // wrote "Mode: fast merge" over the top of it and the two disagreed.
             // That message now names the step it is on instead of a mode, so the
             // only line claiming to be a mode is this one.
-            report(0, Localizer.Get(
-                filtersActive || stabilize ? "ModeFilterReencode" : "ModeFastMerge", Language));
+            if (announceMode)
+            {
+                report(0, Localizer.Get(
+                    filtersActive || stabilize ? "ModeFilterReencode" : "ModeFastMerge", Language));
+            }
 
             // --- TIER 1 & 2: copy merge, after conforming what has to be conformed ---
             if (fastMergePossible)
@@ -771,15 +786,20 @@ namespace Mp4Merger.Core
                 token.ThrowIfCancellationRequested();
                 foreach (string path in conformed) TryDelete(path);
 
-                var inputs = await ConformInputsAsync(workingFiles, reencodeVideo, context, reportProgress, token)
-                    .ConfigureAwait(false);
+                var (inputs, conformJobs) = await ConformInputsAsync(
+                    workingFiles, reencodeVideo, context, reportProgress, token).ConfigureAwait(false);
                 conformed = inputs.Where((path, i) => path != workingFiles[i]).ToList();
+
+                // The join picks up where conforming left off instead of starting
+                // the bar over.
+                var (_, joinBand) = ProgressBand.ForCopyMerge(conformJobs);
+                void JoinProgress(double pct, string msg) => reportProgress(joinBand.At(pct), msg);
 
                 VerificationFailure failure;
                 try
                 {
                     await CopyMergeAsync(inputs, totalDuration, outputFile, conformed.Count > 0, context,
-                        reportProgress, token).ConfigureAwait(false);
+                        JoinProgress, token).ConfigureAwait(false);
                     return null;
                 }
                 catch (VerificationFailure error)
@@ -804,11 +824,11 @@ namespace Mp4Merger.Core
 
         /// Writes conformed copies of the inputs that cannot be joined as they are
         /// and returns the list to concatenate. Untouched inputs are passed through.
-        private async Task<List<string>> ConformInputsAsync(
+        private async Task<(List<string> Files, int Jobs)> ConformInputsAsync(
             List<string> files, HashSet<int> reencodeVideo, MergeContext context,
             Action<double, string> reportProgress, CancellationToken token)
         {
-            if (context.Report is not { } report) return new List<string>(files);
+            if (context.Report is not { } report) return (new List<string>(files), 0);
 
             var audioJobs = new HashSet<int>(report.FilesNeedingAudio);
             var plan = report.PlanTimescale(reencodeVideo.Count > 0);
@@ -828,6 +848,13 @@ namespace Mp4Merger.Core
                 (remuxOrder, "AligningTimestamps")
             };
 
+            // Each job re-encodes one whole clip, so each gets an equal share of
+            // the conform band. Reporting 0..100 of the whole bar per job sent the
+            // bar back to 0 on every file after the first.
+            int totalJobs = videoOrder.Count + audioOrder.Count + remuxOrder.Count;
+            var (conformBand, _) = ProgressBand.ForCopyMerge(totalJobs);
+            int jobIndex = 0;
+
             var result = new List<string>(files);
             foreach (var stage in stages)
             {
@@ -837,7 +864,9 @@ namespace Mp4Merger.Core
                     int index = stage.Order[step];
                     string message = Localizer.GetDynamic(stage.Key, Language,
                         (step + 1).ToString(), stage.Order.Count.ToString());
-                    reportProgress(0, message);
+                    var jobBand = conformBand.ForFileWithin(jobIndex, totalJobs);
+                    jobIndex++;
+                    reportProgress(jobBand.At(0), message);
 
                     string output = context.Temp($"conformed_{index}_{Guid.NewGuid():N}.mov");
                     var args = MergeCompatibility.ConformArguments(
@@ -846,11 +875,11 @@ namespace Mp4Merger.Core
                         plan.Timescale, H264Encoder, HevcEncoder, output);
 
                     await RunFFmpegWithProgressAsync(args, report.Probes[index].Duration, 0, DateTime.UtcNow,
-                        pct => reportProgress(pct, message), token).ConfigureAwait(false);
+                        pct => reportProgress(jobBand.At(pct), message), token).ConfigureAwait(false);
                     result[index] = output;
                 }
             }
-            return result;
+            return (result, totalJobs);
         }
 
         /// Tier 1 (concat demuxer) and, failing that, Tier 2 (rewrap via MPEG-TS).
@@ -1419,6 +1448,11 @@ namespace Mp4Merger.Core
             // names where it stopped.
             using var guard = new StallGuard(token);
 
+            // ffmpeg can report a position a shade behind the one before it near
+            // the end of a run, which showed up as the bar stepping back 0.1%.
+            // The bar never goes backwards inside one step.
+            double highest = 0;
+
             void HandlePosition(double? position)
             {
                 if (position is not { } seconds) return;
@@ -1426,7 +1460,8 @@ namespace Mp4Merger.Core
 
                 if (FfmpegProgress.PercentForPosition(seconds, totalDuration, offsetDuration) is { } percent)
                 {
-                    reportProgress(percent);
+                    if (percent > highest) highest = percent;
+                    reportProgress(highest);
                 }
             }
 

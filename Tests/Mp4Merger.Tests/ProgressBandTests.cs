@@ -296,4 +296,64 @@ public class ProgressBandTests
         Assert.Equal(50.0, progress.Report(0, 100), 6);
         Assert.Equal(100.0, progress.Report(1, 100), 6);
     }
+
+    // --- conforming, then joining -------------------------------------------
+
+    // Every conformed file used to report 0..100 of the *whole* bar, so the bar
+    // ran to the end on file 1 and dropped back to 0 on file 2 (seen on
+    // 2026-11-29 merging two clips that both needed re-encoding).
+    [Fact]
+    public void ConformedFilesShareTheConformBandInsteadOfTheWholeBar()
+    {
+        var (conform, join) = ProgressBand.ForCopyMerge(conformJobs: 2);
+
+        Assert.Equal(0.0, conform.ForFileWithin(0, 2).At(0), 6);
+        Assert.Equal(35.0, conform.ForFileWithin(0, 2).At(100), 6);
+        Assert.Equal(35.0, conform.ForFileWithin(1, 2).At(0), 6);
+        Assert.Equal(70.0, conform.ForFileWithin(1, 2).At(100), 6);
+
+        // The join picks up where conforming stopped.
+        Assert.Equal(70.0, join.At(0), 6);
+        Assert.Equal(100.0, join.At(100), 6);
+    }
+
+    [Fact]
+    public void WithNothingToConformTheJoinGetsTheWholeBar()
+    {
+        var (conform, join) = ProgressBand.ForCopyMerge(conformJobs: 0);
+
+        Assert.Equal(0.0, conform.Width, 6);
+        Assert.Equal(0.0, join.At(0), 6);
+        Assert.Equal(100.0, join.At(100), 6);
+    }
+
+    [Fact]
+    public void ConformThenJoinNeverSteppsBack()
+    {
+        foreach (int jobs in new[] { 0, 1, 2, 3, 7 })
+        {
+            var (conform, join) = ProgressBand.ForCopyMerge(jobs);
+            double last = -1;
+
+            for (int i = 0; i < jobs; i++)
+            {
+                var band = conform.ForFileWithin(i, jobs);
+                foreach (double pct in new[] { 0.0, 1.0, 50.0, 99.9, 100.0 })
+                {
+                    double at = band.At(pct);
+                    Assert.True(at >= last, $"jobs={jobs} file={i} {pct}% -> {at} < {last}");
+                    last = at;
+                }
+            }
+
+            foreach (double pct in new[] { 0.0, 50.0, 100.0 })
+            {
+                double at = join.At(pct);
+                Assert.True(at >= last, $"jobs={jobs} join {pct}% -> {at} < {last}");
+                last = at;
+            }
+
+            Assert.Equal(100.0, last, 6);
+        }
+    }
 }

@@ -316,11 +316,18 @@ namespace Mp4Merger.Core
         {
             using var guard = new StallGuard(token);
 
+            // ffmpeg can report a position a shade behind the one before it near
+            // the end of a run, which showed up as the bar stepping back at
+            // "muxing frames and audio". Callers turn this into a percentage, so
+            // it must never go backwards.
+            double furthest = 0;
+
             void HandlePosition(double? position)
             {
                 if (position is not { } seconds) return;
                 guard.Advance(seconds);
-                onPosition?.Invoke(seconds);
+                if (seconds > furthest) furthest = seconds;
+                onPosition?.Invoke(furthest);
             }
 
             var runArgs = FfmpegProgress.WithProgressPipe(arguments);
