@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using Mp4Merger.Core;
@@ -12,7 +13,29 @@ namespace Mp4Merger
         public WelcomeWindow()
         {
             InitializeComponent();
+            SelectStartingLanguage();
             UpdateTexts();
+        }
+
+        /// This window is the one place with no stored language to go by, so it
+        /// starts from Windows' own display language. Before this it always
+        /// started in Japanese, which left an English speaker a fully Japanese
+        /// window with nothing but the word "English" in a combo box to go by.
+        private void SelectStartingLanguage()
+        {
+            if (LanguageCombo == null) return;
+            string want = Localizer.LanguageForCulture(
+                CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+
+            foreach (object entry in LanguageCombo.Items)
+            {
+                if (entry is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString(), want, StringComparison.Ordinal))
+                {
+                    item.IsSelected = true;
+                    return;
+                }
+            }
         }
 
         private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
