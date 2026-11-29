@@ -53,7 +53,7 @@ if %errorlevel% neq 0 (
     echo.
     echo [ERROR] Build Failed.
     echo Common causes:
-    echo  - You have x86 SDK installed but we are trying to build x64 (Recommend installing x64 SDK).
+    echo  - You have x86 SDK installed but we are trying to build x64 ^(Recommend installing x64 SDK^).
     echo  - Network issues downloading NuGet packages.
     pause
     exit /b
