@@ -39,6 +39,58 @@ namespace Mp4Merger.Core
             _lang = lang;
         }
 
+        /// Normalizes resolution and AI mode, migrating older combined resolution
+        /// values ("AI_1x", "AI_4x", "AI_Anime") from earlier config files and
+        /// preventing an impossible "4x without AI" state.
+        public static (string Resolution, string AiMode) NormalizeOptions(string? resolution, string? aiMode)
+        {
+            string res = resolution ?? "Original";
+            string ai = aiMode ?? "None";
+
+            if (res == "AI_1x") return ("Original", "Detail");
+            if (res == "AI_4x") return ("4x", "Detail");
+            if (res == "AI_Anime") return ("4x", "Smooth");
+
+            ai = ai switch
+            {
+                "Detail" => "Detail",
+                "Smooth" => "Smooth",
+                _ => "None"
+            };
+
+            res = res switch
+            {
+                "1080p" => "1080p",
+                "4K" => "4K",
+                "4x" => "4x",
+                _ => "Original"
+            };
+
+            // Native 4x output exists only when Real-ESRGAN runs.
+            if (res == "4x" && ai == "None") res = "Original";
+
+            return (res, ai);
+        }
+
+        public static bool IsAiEnabled(string? aiMode) =>
+            aiMode == "Detail" || aiMode == "Smooth";
+
+        public static string ModelForAiMode(string aiMode) =>
+            aiMode == "Smooth" ? "realesrgan-x4plus-anime" : "realesrgan-x4plus";
+
+        /// Scale filter applied when rebuilding video from Real-ESRGAN's 4x frames,
+        /// or null when keeping native 4x output.
+        public static string? ScaleFilterFor(string resolution, int sourceWidth, int sourceHeight) =>
+            resolution switch
+            {
+                "1080p" => "scale=-2:1080:flags=lanczos",
+                "4K" => "scale=-2:2160:flags=lanczos",
+                "4x" => null,
+                _ => (sourceWidth > 0 && sourceHeight > 0)
+                    ? $"scale={sourceWidth}:{sourceHeight}:flags=lanczos"
+                    : null
+            };
+
         private string StalledMessage(double? position)
         {
             string minutes = ((int)StallGuard.Limit.TotalMinutes)
@@ -56,7 +108,7 @@ namespace Mp4Merger.Core
             string inputVideo,
             string outputVideo,
             string modelName,
-            bool keepOriginalResolution,
+            string targetResolution,
             Action<double, string> reportProgress,
             CancellationToken token,
             bool hevc = false)
@@ -140,9 +192,10 @@ namespace Mp4Merger.Core
 
                 var args = new List<string> { "-framerate", frameRate, "-i", Path.Combine(upscaledDir, "%08d.png") };
                 if (hasAudio) args.AddRange(new[] { "-i", audioFile, "-map", "0:v:0", "-map", "1:a:0" });
-                if (keepOriginalResolution && info.Width > 0 && info.Height > 0)
+                string? scaleFilter = ScaleFilterFor(targetResolution, info.Width, info.Height);
+                if (scaleFilter != null)
                 {
-                    args.AddRange(new[] { "-vf", $"scale={info.Width}:{info.Height}:flags=lanczos" });
+                    args.AddRange(new[] { "-vf", scaleFilter });
                 }
                 if (hevc)
                 {

@@ -17,7 +17,7 @@ The exe is not code-signed, so Windows SmartScreen warns on first launch; choose
 ## ✨ Key Features
 
 * **Normalize Audio (Volume Balancing):** When merging multiple clips, it analyzes and adjusts varying audio levels to a consistent, comfortable volume throughout the entire output video.
-* **Resolution Scaling & AI Upscaling:** Set your output size to **1080p FHD** or **4K UHD**, or hand the job to **Real-ESRGAN AI**. The two AI choices are named for how they finish rather than what you shot: **Keep Detail** holds on to fine texture such as skin and foliage, while **Smooth** removes noise more firmly, which suits anime and grainy old footage alike.
+* **Resolution Scaling & AI Upscaling:** Set your output size (**Original**, **1080p FHD**, **4K UHD**, or **4x Native AI**) and optionally pair any of them with **Real-ESRGAN AI** (for example, upscaling 720p live-action footage cleanly to 1080p). The two AI choices are named for how they finish rather than what you shot: **Keep Detail** holds on to fine texture such as skin and foliage, while **Smooth** removes noise more firmly, which suits anime and grainy old footage alike.
 * **Fix Jitter:** Reduces playback stutter and stabilizes video jitter for a smoother viewing experience.
 * **Gimbal Stabilization:** Smooths out handheld shake using vidstab's two-pass analysis.
 * **Native Windows Integration:**
@@ -88,7 +88,7 @@ MP4 Mergerは、Windowsユーザーのために新しく設計された直感的
 ## ✨ 主な機能
 
 * **音量の自動均一化 (Normalize Audio):** 複数の動画を結合する際、ファイルごとにバラバラな音量を解析し、全体を一定の聞き取りやすいレベルに自動調整します。
-* **解像度の指定＆AI超解像 (Resolution & AI Upscale):** 出力サイズを **1080p FHD** や **4K UHD** に指定できるほか、**Real-ESRGAN** による AI 超解像も選べます。AI の 2 つは「何を写したか」ではなく「どう仕上がるか」で名前を付けています。**細部を残す**は肌や木の葉の細かさを保ち、**なめらか**はノイズを強く消すので、アニメにも、ざらつきの多い古い映像にも向きます。
+* **解像度の指定＆AI超解像 (Resolution & AI Enhance):** 出力サイズ（**オリジナル**・**1080p FHD**・**4K UHD**・**4倍そのまま**）と **Real-ESRGAN AI補正** を自由に組み合わせられます（例：720p の実写動画を AI 補正つきで 1080p に仕上げる）。AI の 2 つは「何を写したか」ではなく「どう仕上がるか」で名前を付けています。**細部を残す**は肌や木の葉の細かさを保ち、**なめらか**はノイズを強く消すので、アニメにも、ざらつきの多い古い映像にも向きます。
 * **映像の安定化補正 (Fix Jitter):** 動画特有の微細なカクつき（音ズレやジッター）を抑え、スムーズな再生を実現します。
 * **ジンバル揺れ補正 (Stabilize):** vidstab の 2 パス解析で、手持ち撮影の揺れをなめらかにします。
 * **Windows専用設計:**

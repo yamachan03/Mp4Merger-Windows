@@ -12,7 +12,8 @@ namespace Mp4Merger.Core
         public bool WarnOnSlow { get; set; } = false;
         
         // Option values to keep if KeepOptions is true
-        public string Resolution { get; set; } = "Original"; // Original, 1080p, 4K
+        public string Resolution { get; set; } = "Original"; // Original, 1080p, 4K, 4x
+        public string AiMode { get; set; } = "None"; // None, Detail, Smooth
         public bool FixJitter { get; set; } = false;
         public bool Stabilize { get; set; } = false;
         public int StabilizeSmoothing { get; set; } = 50;

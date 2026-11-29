@@ -137,21 +137,40 @@
             <StackPanel>
                 <TextBlock x:Name="OptionsHeader" Text="オプション" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TitleTextBrush}" Margin="0,0,0,10"/>
                 
-                <!-- Resolution Option -->
+                <!-- Resolution & AI Enhance Row -->
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="100"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="24"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ResolutionLabel" Text="解像度:" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="13" Grid.Column="0"/>
-                    <ComboBox x:Name="ResolutionCombo" Grid.Column="1" Height="28" Width="260" HorizontalAlignment="Left" SelectedIndex="0" SelectionChanged="OptionChanged">
-                        <ComboBoxItem x:Name="ResOptFast" Content="オリジナル（高速）"/>
-                        <ComboBoxItem x:Name="ResOpt1080" Content="FHD 1080p (Lanczos)"/>
-                        <ComboBoxItem x:Name="ResOpt4k" Content="4K UHD (Lanczos)"/>
-                        <ComboBoxItem x:Name="ResOptAi1x" Content="AI画質補正（等倍）"/>
-                        <ComboBoxItem x:Name="ResOptAi4x" Content="AI超解像 x4（細部を残す）"/>
-                        <ComboBoxItem x:Name="ResOptAiAnime" Content="AI超解像 x4（なめらか）"/>
-                    </ComboBox>
+
+                    <Grid Grid.Column="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="82"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ResolutionLabel" Text="解像度:" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="13" Grid.Column="0"/>
+                        <ComboBox x:Name="ResolutionCombo" Grid.Column="1" Height="28" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="ResolutionCombo_SelectionChanged">
+                            <ComboBoxItem x:Name="ResOptFast" Content="オリジナル（高速）"/>
+                            <ComboBoxItem x:Name="ResOpt1080" Content="FHD 1080p"/>
+                            <ComboBoxItem x:Name="ResOpt4k" Content="4K UHD"/>
+                            <ComboBoxItem x:Name="ResOpt4x" Content="4倍（AIそのまま）"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid Grid.Column="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="82"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AiModeLabel" Text="AI補正:" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="13" Grid.Column="0"/>
+                        <ComboBox x:Name="AiModeCombo" Grid.Column="1" Height="28" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="AiModeCombo_SelectionChanged">
+                            <ComboBoxItem x:Name="AiOptOff" Content="使わない"/>
+                            <ComboBoxItem x:Name="AiOptDetail" Content="細部を残す（実写向け）"/>
+                            <ComboBoxItem x:Name="AiOptSmooth" Content="なめらか（アニメ・古い映像）"/>
+                        </ComboBox>
+                    </Grid>
                 </Grid>
 
                 <!-- Checkbox Options (2 columns to give the file list more height) -->

@@ -324,8 +324,11 @@ namespace Mp4Merger.Core
             bool mergeOutput,
             int stabilizeSmoothing,
             Action<double, string> reportProgress,
-            CancellationToken token)
+            CancellationToken token,
+            string aiMode = "None")
         {
+            (resolution, aiMode) = UpscaleService.NormalizeOptions(resolution, aiMode);
+
             string ffmpegPath = ResolveToolPath("ffmpeg");
             await DetectGpuEncodersAsync(ffmpegPath, token).ConfigureAwait(false);
 
@@ -335,12 +338,12 @@ namespace Mp4Merger.Core
             {
                 if (!mergeOutput)
                 {
-                    await ProcessIndividuallyAsync(inputFiles, outputFile, resolution, fixJitter, stabilize,
+                    await ProcessIndividuallyAsync(inputFiles, outputFile, resolution, aiMode, fixJitter, stabilize,
                         hevc, normalize, stabilizeSmoothing, context, reportProgress, token).ConfigureAwait(false);
                     return;
                 }
 
-                await MergeAsync(inputFiles, outputFile, resolution, fixJitter, stabilize, hevc, normalize,
+                await MergeAsync(inputFiles, outputFile, resolution, aiMode, fixJitter, stabilize, hevc, normalize,
                     stabilizeSmoothing, context, reportProgress, token).ConfigureAwait(false);
             }
             catch (VerificationFailure failure)
@@ -424,14 +427,14 @@ namespace Mp4Merger.Core
         // MARK: - Batch mode
 
         private async Task ProcessIndividuallyAsync(
-            List<string> inputFiles, string outputFile, string resolution, bool fixJitter, bool stabilize,
+            List<string> inputFiles, string outputFile, string resolution, string aiMode, bool fixJitter, bool stabilize,
             bool hevc, bool normalize, int stabilizeSmoothing, MergeContext context,
             Action<double, string> reportProgress, CancellationToken token)
         {
             string outputDir = Path.GetDirectoryName(outputFile) ?? Path.GetTempPath();
             var probes = await ProbeEachAsync(inputFiles, token).ConfigureAwait(false);
 
-            string suffix = SuffixFor(resolution, fixJitter, stabilize, hevc, normalize);
+            string suffix = SuffixFor(resolution, aiMode, fixJitter, stabilize, hevc, normalize);
             var outputFiles = new string[inputFiles.Count];
             for (int i = 0; i < inputFiles.Count; i++)
             {
@@ -440,13 +443,13 @@ namespace Mp4Merger.Core
                 EnsureNotAnInput(outputFiles[i], inputFiles);
             }
 
-            bool isAi = resolution.StartsWith("AI_", StringComparison.Ordinal);
+            bool isAi = UpscaleService.IsAiEnabled(aiMode);
 
             // Processing files one by one always re-encodes -- there is no copy
             // path here the way there is for a merge -- so say so. Without this
             // line the screen went straight to "processing file 1 of 3" and never
             // told the user the run would be slow and lossy.
-            bool anyFilter = fixJitter || normalize || stabilize || hevc
+            bool anyFilter = fixJitter || normalize || stabilize || hevc || isAi
                              || !resolution.Equals("Original", StringComparison.Ordinal);
             reportProgress(0, Localizer.Get(
                 anyFilter ? "ModeFilterReencode" : "ModeReencode", Language));
@@ -517,7 +520,7 @@ namespace Mp4Merger.Core
                             upscaleInput = tempPre;
                         }
 
-                        await RunAiUpscaleAsync(upscaleInput, singleOutputFile, resolution, hevc,
+                        await RunAiUpscaleAsync(upscaleInput, singleOutputFile, resolution, aiMode, hevc,
                             (pct, step) => reportProgress(upscaleBand.At(pct),
                                 Localizer.GetDynamic("ProcessingAiOfN", Language, (i + 1).ToString(), inputFiles.Count.ToString())
                                 + " " + step),
@@ -579,7 +582,7 @@ namespace Mp4Merger.Core
             reportProgress(100, Localizer.Get("Ready", Language));
         }
 
-        private static string SuffixFor(string resolution, bool fixJitter, bool stabilize, bool hevc, bool normalize)
+        private static string SuffixFor(string resolution, string aiMode, bool fixJitter, bool stabilize, bool hevc, bool normalize)
         {
             string suffix = "";
             if (fixJitter) suffix += "_jitter";
@@ -588,11 +591,15 @@ namespace Mp4Merger.Core
             if (normalize) suffix += "_norm";
             suffix += resolution switch
             {
-                "AI_1x" => "_ai_1x",
-                "AI_4x" => "_ai",
-                "AI_Anime" => "_ai_anime",
                 "1080p" => "_1080",
                 "4K" => "_4k",
+                "4x" => "_4x",
+                _ => ""
+            };
+            suffix += aiMode switch
+            {
+                "Detail" => "_ai",
+                "Smooth" => "_ai_smooth",
                 _ => ""
             };
             return suffix;
@@ -601,7 +608,7 @@ namespace Mp4Merger.Core
         // MARK: - Merge mode
 
         private async Task MergeAsync(
-            List<string> inputFiles, string outputFile, string resolution, bool fixJitter, bool stabilize,
+            List<string> inputFiles, string outputFile, string resolution, string aiMode, bool fixJitter, bool stabilize,
             bool hevc, bool normalize, int stabilizeSmoothing, MergeContext context,
             Action<double, string> reportProgress, CancellationToken token)
         {
@@ -609,19 +616,19 @@ namespace Mp4Merger.Core
 
             // AI upscaling wraps a plain merge: merge at the original size first,
             // then hand the single file to Real-ESRGAN.
-            if (resolution.StartsWith("AI_", StringComparison.Ordinal))
+            if (UpscaleService.IsAiEnabled(aiMode))
             {
                 string tempMerge = context.Temp($"mergetmp_before_ai_{Guid.NewGuid():N}.mp4");
                 var (plainMergeBand, aiUpscaleBand) = ProgressBand.ForAiMerge();
 
                 // Skip HEVC on the intermediate merge: Real-ESRGAN decodes it right
                 // back to PNG frames, and the final encode below applies HEVC if asked.
-                await MergeAsync(inputFiles, tempMerge, "Original", fixJitter, stabilize, hevc: false, normalize,
+                await MergeAsync(inputFiles, tempMerge, "Original", "None", fixJitter, stabilize, hevc: false, normalize,
                     stabilizeSmoothing, context,
                     (pct, msg) => reportProgress(plainMergeBand.At(pct), msg + " (AI 1/2)"), token)
                     .ConfigureAwait(false);
 
-                await RunAiUpscaleAsync(tempMerge, outputFile, resolution, hevc,
+                await RunAiUpscaleAsync(tempMerge, outputFile, resolution, aiMode, hevc,
                     (pct, step) => reportProgress(aiUpscaleBand.At(pct),
                         Localizer.GetDynamic("AiUpscalingPhase", Language,
                             pct.ToString("F1", CultureInfo.InvariantCulture)) + " " + step),
@@ -1387,14 +1394,13 @@ namespace Mp4Merger.Core
         /// on ("extracting frames", "upscaling frames (120/450)"). A long upscale
         /// otherwise sits on one unchanging label for hours, which is exactly what
         /// makes people think it has frozen.
-        private async Task RunAiUpscaleAsync(string input, string output, string resolution, bool hevc,
+        private async Task RunAiUpscaleAsync(string input, string output, string resolution, string aiMode, bool hevc,
             Action<double, string> reportProgress, CancellationToken token)
         {
-            string modelName = resolution == "AI_Anime" ? "realesrgan-x4plus-anime" : "realesrgan-x4plus";
-            bool keepResolution = resolution == "AI_1x";
+            string modelName = UpscaleService.ModelForAiMode(aiMode);
             var service = new UpscaleService(
                 ResolveToolPath("ffmpeg"), ResolveToolPath("realesrgan-ncnn-vulkan"), Language);
-            await service.UpscaleVideoAsync(input, output, modelName, keepResolution,
+            await service.UpscaleVideoAsync(input, output, modelName, resolution,
                 reportProgress, token, hevc: hevc).ConfigureAwait(false);
         }
 

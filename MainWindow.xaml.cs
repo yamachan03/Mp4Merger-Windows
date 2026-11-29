@@ -189,19 +189,14 @@ namespace Mp4Merger
 
                 if (!aiEnabled)
                 {
-                    foreach (var item in ResolutionCombo.Items)
-                    {
-                        if (item is ComboBoxItem cbItem && cbItem.Content != null)
-                        {
-                            string contentStr = cbItem.Content.ToString()!;
-                            if (contentStr.Contains("AI"))
-                            {
-                                cbItem.IsEnabled = false;
-                                cbItem.Foreground = System.Windows.Media.Brushes.Gray;
-                            }
-                        }
-                    }
-                    if (ResolutionCombo.SelectedIndex >= 3)
+                    ResOpt4x.IsEnabled = false;
+                    ResOpt4x.Foreground = System.Windows.Media.Brushes.Gray;
+                    AiOptDetail.IsEnabled = false;
+                    AiOptDetail.Foreground = System.Windows.Media.Brushes.Gray;
+                    AiOptSmooth.IsEnabled = false;
+                    AiOptSmooth.Foreground = System.Windows.Media.Brushes.Gray;
+                    AiModeCombo.SelectedIndex = 0;
+                    if (ResolutionCombo.SelectedIndex == 3)
                     {
                         ResolutionCombo.SelectedIndex = 0;
                     }
@@ -233,13 +228,18 @@ namespace Mp4Merger
             DeepCheckCheck.IsChecked = Config.DeepCheck;
             MergeOutputCheck.IsChecked = Config.MergeOutput;
 
-            ResolutionCombo.SelectedIndex = Config.Resolution switch
+            var (res, ai) = UpscaleService.NormalizeOptions(Config.Resolution, Config.AiMode);
+            AiModeCombo.SelectedIndex = ai switch
+            {
+                "Detail" => 1,
+                "Smooth" => 2,
+                _ => 0
+            };
+            ResolutionCombo.SelectedIndex = res switch
             {
                 "1080p" => 1,
                 "4K" => 2,
-                "AI_1x" => 3,
-                "AI_4x" => 4,
-                "AI_Anime" => 5,
+                "4x" => 3,
                 _ => 0
             };
         }
@@ -256,18 +256,26 @@ namespace Mp4Merger
             Config.DeepCheck = DeepCheckCheck.IsChecked == true;
             Config.MergeOutput = MergeOutputCheck.IsChecked == true;
 
-            Config.Resolution = ResolutionCombo.SelectedIndex switch
-            {
-                1 => "1080p",
-                2 => "4K",
-                3 => "AI_1x",
-                4 => "AI_4x",
-                5 => "AI_Anime",
-                _ => "Original"
-            };
+            Config.Resolution = SelectedResolution();
+            Config.AiMode = SelectedAiMode();
 
             Config.Save();
         }
+
+        private string SelectedResolution() => ResolutionCombo.SelectedIndex switch
+        {
+            1 => "1080p",
+            2 => "4K",
+            3 => "4x",
+            _ => "Original"
+        };
+
+        private string SelectedAiMode() => AiModeCombo.SelectedIndex switch
+        {
+            1 => "Detail",
+            2 => "Smooth",
+            _ => "None"
+        };
 
         private void StartThemeTimer()
         {
@@ -322,6 +330,7 @@ namespace Mp4Merger
             DropZoneSubTxt.Text = Localizer.Get("DropZoneSub", lang);
             OptionsHeader.Text = Localizer.Get("OptionsHeader", lang);
             ResolutionLabel.Text = Localizer.Get("Resolution", lang);
+            AiModeLabel.Text = Localizer.Get("AiMode", lang);
             FixJitterCheck.Content = Localizer.Get("FixJitter", lang);
             StabilizeCheck.Content = Localizer.Get("Stabilize", lang);
             StabilizeSmoothingLabel.Text = Localizer.Get("StabilizeSmoothing", lang);
@@ -344,28 +353,16 @@ namespace Mp4Merger
             ColDuration.Header = Localizer.Get("ColDuration", lang);
             ColTags.Header = Localizer.Get("ColTags", lang);
 
-            ResOptFast.Content = (lang == "ja") ? "オリジナル（高速）" : "Original (Fast)";
-            ResOpt1080.Content = (lang == "ja") ? "FHD 1080p (Lanczos)" : "FHD 1080p (Lanczos)";
-            ResOpt4k.Content = (lang == "ja") ? "4K UHD (Lanczos)" : "4K UHD (Lanczos)";
-            // The two x4 choices differ in how much they smooth, not in what the
-            // footage is of: the "anime" model also suits grainy old live action,
-            // and naming it after the content kept that hidden. Measured
-            // 2026-11-22 on a 352x240 MPEG-1 clip, where it was the one that
-            // looked best. The tooltips say when to reach for each.
-            ResOptAi1x.Content = (lang == "ja") ? "AI画質補正（等倍）" : "AI Enhance x1 (Same Resolution)";
-            ResOptAi1x.ToolTip = (lang == "ja")
-                ? "大きさは変えずに、AI で粗さだけ整えます。"
-                : "Cleans the picture up with AI without changing its size.";
+            ResOptFast.Content = Localizer.Get("ResOriginal", lang);
+            ResOpt1080.Content = Localizer.Get("Res1080", lang);
+            ResOpt4k.Content = Localizer.Get("Res4k", lang);
+            ResOpt4x.Content = Localizer.Get("Res4x", lang);
 
-            ResOptAi4x.Content = (lang == "ja") ? "AI超解像 x4（細部を残す）" : "AI Upscale x4 (Keep Detail)";
-            ResOptAi4x.ToolTip = (lang == "ja")
-                ? "肌や木の葉など、細かい質感を残します。"
-                : "Keeps fine texture such as skin and foliage.";
-
-            ResOptAiAnime.Content = (lang == "ja") ? "AI超解像 x4（なめらか）" : "AI Upscale x4 (Smooth)";
-            ResOptAiAnime.ToolTip = (lang == "ja")
-                ? "アニメや、ざらつきの多い古い映像向け。ノイズを強く消します。"
-                : "For anime and grainy old footage: removes noise more firmly.";
+            AiOptOff.Content = Localizer.Get("AiModeOff", lang);
+            AiOptDetail.Content = Localizer.Get("AiModeDetail", lang);
+            AiOptDetail.ToolTip = Localizer.Get("AiModeDetailTip", lang);
+            AiOptSmooth.Content = Localizer.Get("AiModeSmooth", lang);
+            AiOptSmooth.ToolTip = Localizer.Get("AiModeSmoothTip", lang);
             StatusText.Text = Localizer.Get("Ready", lang);
         }
 
@@ -421,6 +418,32 @@ namespace Mp4Merger
                 SaveOptionsToConfig();
                 UpdateMergeButtonText(Config.Language);
             }
+        }
+
+        private void ResolutionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            // Handlers fire during XAML construction before sibling controls exist.
+            if (AiModeCombo is null || ResolutionCombo is null) return;
+
+            // Native 4x output requires Real-ESRGAN, so automatically turn on AI
+            // (Keep Detail) when the user picks 4x while AI is Off.
+            if (ResolutionCombo.SelectedIndex == 3 && AiModeCombo.SelectedIndex == 0 && AiOptDetail.IsEnabled)
+            {
+                AiModeCombo.SelectedIndex = 1;
+            }
+            OptionChanged(sender, e);
+        }
+
+        private void AiModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (AiModeCombo is null || ResolutionCombo is null) return;
+
+            // Turning AI off while 4x is selected falls back to Original.
+            if (AiModeCombo.SelectedIndex == 0 && ResolutionCombo.SelectedIndex == 3)
+            {
+                ResolutionCombo.SelectedIndex = 0;
+            }
+            OptionChanged(sender, e);
         }
 
         private void StabilizeCheck_Changed(object sender, RoutedEventArgs e)
@@ -597,6 +620,7 @@ namespace Mp4Merger
             if (!Config.KeepOptions)
             {
                 ResolutionCombo.SelectedIndex = 0;
+                AiModeCombo.SelectedIndex = 0;
                 FixJitterCheck.IsChecked = false;
                 StabilizeCheck.IsChecked = false;
                 StabilizeSmoothingSlider.Value = 50;
@@ -630,7 +654,7 @@ namespace Mp4Merger
             string originalName = Path.GetFileNameWithoutExtension(VideoFiles[0].Path) ?? "video";
             
             // 1. Sequence and existing suffixes Removal
-            string baseName = Regex.Replace(originalName, @"(?i)(?:[ _-]+(?:\d{1,4}|norm|stab|hevc|jitter|1080p?|4k|merged|ai(_1x)?|fix))+$", "");
+            string baseName = Regex.Replace(originalName, @"(?i)(?:[ _-]+(?:\d{1,4}|norm|stab|hevc|jitter|1080p?|4k|4x|merged|ai(_(1x|smooth|anime))?|fix))+$", "");
             
             // 2. Build new suffixes based on selections
             string suffix = "";
@@ -640,11 +664,19 @@ namespace Mp4Merger
             if (HevcCheck.IsChecked == true) suffix += "_hevc";
             if (NormalizeAudioCheck.IsChecked == true) suffix += "_norm";
 
-            if (ResolutionCombo.SelectedIndex == 1) suffix += "_1080";
-            else if (ResolutionCombo.SelectedIndex == 2) suffix += "_4k";
-            else if (ResolutionCombo.SelectedIndex == 3) suffix += "_ai_1x";
-            else if (ResolutionCombo.SelectedIndex == 4) suffix += "_ai";
-            else if (ResolutionCombo.SelectedIndex == 5) suffix += "_ai_anime";
+            suffix += SelectedResolution() switch
+            {
+                "1080p" => "_1080",
+                "4K" => "_4k",
+                "4x" => "_4x",
+                _ => ""
+            };
+            suffix += SelectedAiMode() switch
+            {
+                "Detail" => "_ai",
+                "Smooth" => "_ai_smooth",
+                _ => ""
+            };
             
             // 3. Fallback / Overwrite Protection
             string proposed = $"{baseName}{suffix}.mp4";
@@ -711,12 +743,8 @@ namespace Mp4Merger
                             MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes).Task
                 };
 
-                string resolution = "Original";
-                if (ResolutionCombo.SelectedIndex == 1) resolution = "1080p";
-                else if (ResolutionCombo.SelectedIndex == 2) resolution = "4K";
-                else if (ResolutionCombo.SelectedIndex == 3) resolution = "AI_1x";
-                else if (ResolutionCombo.SelectedIndex == 4) resolution = "AI_4x";
-                else if (ResolutionCombo.SelectedIndex == 5) resolution = "AI_Anime";
+                string resolution = SelectedResolution();
+                string aiMode = SelectedAiMode();
 
                 var filePaths = VideoFiles.Select(v => v.Path!).ToList();
                 string outputName = OutputNameBox.Text.Trim();
@@ -786,7 +814,8 @@ namespace Mp4Merger
                             StatusText.Text = message;
                         });
                     },
-                    token);
+                    token,
+                    aiMode: aiMode);
 
                 StatusText.Text = Localizer.Get("Ready", Config.Language);
                 ProgressBar.Value = 100;
@@ -867,6 +896,12 @@ namespace Mp4Merger
             if (ResolutionCombo.SelectedIndex > 0)
             {
                 reasons.Add("SlowReasonRescale");
+            }
+
+            // 3b. AI enhancement is enabled
+            if (AiModeCombo.SelectedIndex > 0)
+            {
+                reasons.Add("SlowReasonAi");
             }
 
             // 4. Input formats differ (Resolution or Framerate)
