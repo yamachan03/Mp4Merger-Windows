@@ -78,6 +78,46 @@ namespace Mp4Merger.Core
         public static string ModelForAiMode(string aiMode) =>
             aiMode == "Smooth" ? "realesrgan-x4plus-anime" : "realesrgan-x4plus";
 
+        /// A rate ffprobe reports (`30000/1001`, or a plain number), in frames per
+        /// second. 0 when there is nothing usable, which includes the `0/0` some
+        /// streams report.
+        public static double ParseFrameRate(string? rate)
+        {
+            if (string.IsNullOrWhiteSpace(rate)) return 0;
+
+            string[] parts = rate.Split('/');
+            if (parts.Length == 2)
+            {
+                return double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double num)
+                    && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double den)
+                    && den > 0 && num > 0
+                    ? num / den : 0;
+            }
+
+            return double.TryParse(rate, NumberStyles.Float, CultureInfo.InvariantCulture, out double plain)
+                && plain > 0 ? plain : 0;
+        }
+
+        /// The rate the rebuilt video is written at, given what ffprobe reported.
+        ///
+        /// It has to be `avg_frame_rate`, the real picture rate. `r_frame_rate` is
+        /// the lowest rate that can express every timestamp, so for interlaced or
+        /// telecined footage it is the FIELD rate -- twice the pictures there
+        /// really are (measured on a camcorder .mpg: 59.94 against 29.97).
+        /// Extraction writes one PNG per picture, so writing them back at the
+        /// field rate played the video at exactly 2x: it ran out halfway and the
+        /// rest was black with the audio still going, because the audio keeps the
+        /// real length (found on a long video, 2026-12-13).
+        ///
+        /// Some streams report `avg_frame_rate` as `0/0`, so `r_frame_rate` stays
+        /// as the fallback, and 30 as the last resort.
+        public static string RebuildFrameRate(string? average, string? baseRate)
+        {
+            if (ParseFrameRate(average) > 0) return average!;
+            if (ParseFrameRate(baseRate) > 0) return baseRate!;
+            return "30";
+        }
+
         /// Scale filter applied when rebuilding video from Real-ESRGAN's 4x frames,
         /// or null when keeping native 4x output.
         public static string? ScaleFilterFor(string resolution, int sourceWidth, int sourceHeight) =>
@@ -125,7 +165,9 @@ namespace Mp4Merger.Core
                 // 1. Source details. ffprobe reports these directly, so there is
                 //    no need to parse them back out of ffmpeg's log.
                 var info = await GetVideoInfoAsync(inputVideo, token).ConfigureAwait(false);
-                string frameRate = info.FrameRate.Length > 0 ? info.FrameRate : "30";
+                // Not `r_frame_rate`: on interlaced footage that is the field
+                // rate and the rebuilt video came out at 2x. See RebuildFrameRate.
+                string frameRate = RebuildFrameRate(info.AverageFrameRate, info.FrameRate);
 
                 // 2. Audio, if the file has any. A video-only input is fine.
                 // Copying the audio out still reads the whole input, so this is
@@ -186,6 +228,19 @@ namespace Mp4Merger.Core
                     }
                 }
 
+                // Real-ESRGAN can exit cleanly having written fewer frames than
+                // it was given. Rebuilding anyway would silently shorten the
+                // video, which is the same kind of damage as using the wrong
+                // frame rate, so stop instead.
+                int upscaledCount = Directory.GetFiles(upscaledDir, "*.png").Length;
+                if (upscaledCount != frameCount)
+                {
+                    throw new InvalidOperationException(Localizer.GetDynamic(
+                        "AiFrameCountMismatch", _lang,
+                        upscaledCount.ToString(CultureInfo.InvariantCulture),
+                        frameCount.ToString(CultureInfo.InvariantCulture)));
+                }
+
                 // 5. Rebuild the video from the upscaled frames.
                 reportProgress(90, Localizer.Get("AiMergeFrames", _lang));
                 string tempOut = Path.Combine(workDirectory.FullName, $"upscaled_{Guid.NewGuid():N}.mp4");
@@ -216,6 +271,8 @@ namespace Mp4Merger.Core
                     }
                 }).ConfigureAwait(false);
 
+                await VerifyRebuiltLengthAsync(tempOut, info.Duration, token).ConfigureAwait(false);
+
                 File.Move(tempOut, outputVideo, overwrite: true);
                 reportProgress(100, Localizer.Get("AiDone", _lang));
             }
@@ -223,6 +280,36 @@ namespace Mp4Merger.Core
             {
                 try { workDirectory.Delete(recursive: true); } catch { }
             }
+        }
+
+        /// How far the rebuilt video may be from the source before it counts as
+        /// broken. Writing frames at a constant rate cannot land on the source
+        /// duration exactly, and the last frame's own length is part of the gap,
+        /// so a small slack is normal; 2x is not.
+        public const double LengthTolerance = 0.05;   // 5%
+        public const double LengthFloor = 0.5;        // seconds
+
+        /// Whether a rebuilt video is as long as what went in.
+        public static bool LengthLooksRight(double rebuilt, double source)
+        {
+            if (source <= 0) return true;            // nothing to compare against
+            if (rebuilt <= 0) return false;          // no video at all
+            double slack = Math.Max(source * LengthTolerance, LengthFloor);
+            return Math.Abs(rebuilt - source) <= slack;
+        }
+
+        /// The symptom this catches is not a crash: the video simply plays fast
+        /// and ends early, with the audio running on over a black picture. That
+        /// shipped unnoticed, so the length is checked before the file is kept.
+        private async Task VerifyRebuiltLengthAsync(string rebuilt, double sourceDuration, CancellationToken token)
+        {
+            var info = await GetVideoInfoAsync(rebuilt, token).ConfigureAwait(false);
+            if (LengthLooksRight(info.Duration, sourceDuration)) return;
+
+            throw new InvalidOperationException(Localizer.GetDynamic(
+                "AiLengthMismatch", _lang,
+                info.Duration.ToString("F2", CultureInfo.InvariantCulture),
+                sourceDuration.ToString("F2", CultureInfo.InvariantCulture)));
         }
 
         /// Reports how many frames Real-ESRGAN has written so far, and tells the
@@ -255,7 +342,7 @@ namespace Mp4Merger.Core
             catch (OperationCanceledException) { /* the upscale finished */ }
         }
 
-        private async Task<(double Duration, string FrameRate, int Width, int Height)> GetVideoInfoAsync(
+        private async Task<(double Duration, string FrameRate, string AverageFrameRate, int Width, int Height)> GetVideoInfoAsync(
             string file, CancellationToken token)
         {
             string ffprobePath = Path.Combine(
@@ -269,6 +356,7 @@ namespace Mp4Merger.Core
             return (
                 probe?.Duration ?? 0,
                 probe?.Video?.FrameRate ?? "30",
+                probe?.Video?.AverageFrameRate ?? "",
                 probe?.Video?.Width ?? 0,
                 probe?.Video?.Height ?? 0);
         }

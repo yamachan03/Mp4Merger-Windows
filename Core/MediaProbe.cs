@@ -9,7 +9,15 @@ namespace Mp4Merger.Core
     public sealed record AudioFormat(string Codec, string Profile, int SampleRate, int Channels, string ChannelLayout);
 
     /// The first video stream's picture format.
-    public sealed record VideoFormat(string Codec, string Profile, int Width, int Height, string PixelFormat, string FrameRate);
+    ///
+    /// `FrameRate` is ffprobe's `r_frame_rate`: the lowest rate that can express
+    /// every timestamp exactly, which for interlaced or telecined footage is the
+    /// FIELD rate -- double the real picture rate. `AverageFrameRate` is
+    /// `avg_frame_rate`, the real picture rate. Rebuilding a video from frames
+    /// needs the latter (see `UpscaleService.RebuildFrameRate`); deciding whether
+    /// two clips can be joined as they are uses the former, as it always did.
+    public sealed record VideoFormat(string Codec, string Profile, int Width, int Height,
+        string PixelFormat, string FrameRate, string AverageFrameRate = "");
 
     /// The first video and first audio stream of a file — the ones a merge maps.
     public sealed class MediaProbe
@@ -30,7 +38,7 @@ namespace Mp4Merger.Core
         {
             "-v", "error",
             "-show_entries",
-            "stream=codec_type,codec_name,profile,width,height,pix_fmt,r_frame_rate,time_base,bit_rate,duration,sample_rate,channels,channel_layout:stream_disposition=attached_pic:format=duration,bit_rate",
+            "stream=codec_type,codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,time_base,bit_rate,duration,sample_rate,channels,channel_layout:stream_disposition=attached_pic:format=duration,bit_rate",
             "-of", "json",
             path
         };
@@ -74,7 +82,8 @@ namespace Mp4Merger.Core
                                 (int)(Number(stream, "width") ?? 0),
                                 (int)(Number(stream, "height") ?? 0),
                                 Str(stream, "pix_fmt"),
-                                Str(stream, "r_frame_rate"));
+                                Str(stream, "r_frame_rate"),
+                                Str(stream, "avg_frame_rate"));
                             probe.VideoTimeBase = Str(stream, "time_base");
                             var vRate = Number(stream, "bit_rate");
                             probe.VideoBitRate = vRate.HasValue ? (int)vRate.Value : null;
